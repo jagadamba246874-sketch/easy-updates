@@ -1,0 +1,21 @@
+{
+ "name": "easy-pdf",
+ "version": "0.4.0",
+ "description": "Print and arrange PDFs",
+ "main": "boot.js",
+ "scripts": {
+  "start": "electron ."
+ },
+ "keywords": [],
+ "author": "Deepak Parihar",
+ "license": "AGPL-3.0-or-later",
+ "dependencies": {},
+ "devDependencies": {
+  "@electron/packager": "^20.3.1",
+  "electron": "^45.8.2",
+  "@neslinesli93/qpdf-wasm": "^0.3.1",
+  "pdf-lib": "^1.17.1",
+  "pdfjs-dist": "^6.5.438"
+ },
+ "productName": "Easy PDF"
+}

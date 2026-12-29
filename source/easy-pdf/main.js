@@ -1,0 +1,159 @@
+'use strict';
+const { app, BrowserWindow, ipcMain, dialog, protocol, net: enet, safeStorage, shell, Menu, nativeTheme, session, WebContentsView } = require('electron');
+const path = require('path'), fs = require('fs'), os = require('os'), net = require('net'), { execFile } = require('child_process'), { pathToFileURL } = require('url');
+const Up = require('./update'), VER = global.easyVersion || app.getVersion(); let fresh = '';
+const Ai = require('./ai'); let ai;
+const Vault = require('./vault'), WIN = process.platform === 'win32', MAC = process.platform === 'darwin';
+let win, vault, ready = false, queue = [];
+protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, codeCache: true, stream: true } }]);
+app.commandLine.appendSwitch('disable-component-update'); app.commandLine.appendSwitch('disable-background-networking');
+if (!app.requestSingleInstanceLock()) app.quit();
+
+// ---- settings
+const file = n => path.join(app.getPath('userData'), n);
+const readJson = (n, d) => { try { return JSON.parse(fs.readFileSync(file(n), 'utf8')); } catch { return d; } };
+function write(n, data) { const t = file(n + '.tmp'); fs.writeFileSync(t, data, { mode: 0o600 }); fs.renameSync(t, file(n)); }
+let set = { host: '', port: 9100, recent: [], opt: null, bar: null };
+
+// ---- files
+const KIND = /\.(pdf|jpe?g|png|webp|bmp|heic|heif|xlsx|xlsm|xls|csv|ods|docx?|odt|rtf|pptx?|odp|txt)$/i;
+async function load(paths) {
+  const out = [];
+  for (const p of paths.filter(p => KIND.test(p))) {
+    try { const st = await fs.promises.stat(p); if (!st.isFile() || st.size > 1.5e9) continue; out.push({ name: path.basename(p), data: await fs.promises.readFile(p) }); set.recent = [p, ...set.recent.filter(x => x !== p)].slice(0, 6); } catch { /* gone */ }
+  }
+  if (out.length) write('settings.json', JSON.stringify(set));
+  return out;
+}
+const fromArgs = a => a.slice(1).filter(x => !x.startsWith('-') && KIND.test(x)).map(x => path.resolve(x));
+async function push(paths) { if (!paths.length) return; if (!ready) { queue.push(...paths); return; } const f = await load(paths); if (f.length) win.webContents.send('files', f); if (win.isMinimized()) win.restore(); win.focus(); }
+app.on('open-file', (e, p) => { e.preventDefault(); push([p]); });
+app.on('second-instance', (e, argv, cwd) => push(argv.slice(1).filter(x => !x.startsWith('-') && KIND.test(x)).map(x => path.resolve(cwd, x))));
+
+// ---- window
+function create() {
+  win = new BrowserWindow({ width: 1280, height: 820, minWidth: 980, minHeight: 640, show: false, backgroundColor: '#f4f5f7', title: 'Easy PDF', titleBarStyle: 'hidden',
+    ...(MAC ? { trafficLightPosition: { x: 18, y: 21 } } : { titleBarOverlay: { color: '#ebedf1', symbolColor: '#5b5e66', height: 55 } }),
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false } });
+  win.loadURL('app://ui/index.html'); win.once('ready-to-show', () => win.show());
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' })); win.webContents.on('will-navigate', e => e.preventDefault());
+  win.webContents.session.setPermissionRequestHandler((w, p, cb) => cb(false));
+  win.on('blur', () => { }); win.on('closed', () => { ready = false; win = null; });
+}
+app.whenReady().then(() => {
+  nativeTheme.themeSource = 'light'; Object.assign(set, readJson('settings.json', {}));
+  const root = path.join(__dirname, 'ui');
+  protocol.handle('app', r => { const u = new URL(r.url), p = path.normalize(path.join(root, decodeURIComponent(u.pathname))); if (u.host !== 'ui' || !p.startsWith(root + path.sep)) return new Response('', { status: 404 }); return enet.fetch(pathToFileURL(p).toString()); });
+  vault = new Vault({     load: () => { if (!fs.existsSync(file('safe.bin'))) return null; return safeStorage.decryptString(fs.readFileSync(file('safe.bin'))); },
+    save: s => { if (!safeStorage.isEncryptionAvailable()) throw new Error('safe'); write('safe.bin', safeStorage.encryptString(s)); } });
+  ai = new Ai({ load: () => fs.existsSync(file('claude.bin')) ? safeStorage.decryptString(fs.readFileSync(file('claude.bin'))) : '', save: s => { if (!safeStorage.isEncryptionAvailable()) throw new Error('safe'); write('claude.bin', safeStorage.encryptString(s)); }, drop: () => fs.rmSync(file('claude.bin'), { force: true }) });
+  Menu.setApplicationMenu(MAC ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }]) : null);
+  create(); push(fromArgs(process.argv).slice(app.isPackaged ? 0 : 0));
+});
+app.on('window-all-closed', () => { if (!MAC) app.quit(); }); app.on('activate', () => { if (!win) create(); });
+
+const on = (n, f) => ipcMain.handle(n, (e, ...a) => { if (!win || e.senderFrame !== win.webContents.mainFrame) throw new Error('no'); return f(...a); });
+on('start', async () => { ready = true; Up.started(); if (!look.t) { setTimeout(() => look().catch(() => { }), 4000); look.t = setInterval(() => look().catch(() => { }), 36e5 * 4); } const q = queue.splice(0); if (q.length) setTimeout(() => push(q), 0); return { mac: MAC, version: VER, fresh, host: set.host, port: set.port, opt: set.opt, bar: set.bar, recent: set.recent.map(p => path.basename(p)), saved: vault.size, code: vault.hasCode }; });
+on('pick', async o => { const r = await dialog.showOpenDialog(win, { properties: ['openFile', 'multiSelections'], filters: o == 'photo' ? [{ name: 'Photos', extensions: ['jpg', 'jpeg', 'png', 'webp', 'bmp'] }] : [{ name: 'All files', extensions: ['pdf', 'jpg', 'jpeg', 'png', 'webp', 'bmp', 'heic', 'heif', 'xlsx', 'xlsm', 'xls', 'csv', 'ods', 'docx', 'doc', 'odt', 'rtf', 'pptx', 'ppt', 'odp', 'txt'] }] }); return r.canceled ? [] : load(r.filePaths); });
+const look = async () => { fresh = await Up.check(VER) || ''; if (fresh && win) win.webContents.send('fresh', fresh); return fresh; };
+on('update', look); on('restart', () => { app.relaunch(); app.quit(); });
+on('recent', i => set.recent[i] ? load([set.recent[i]]) : []);
+on('save', async (name, data) => { const r = await dialog.showSaveDialog(win, { defaultPath: name }); if (r.canceled) return ''; await fs.promises.writeFile(r.filePath, Buffer.from(data)); return path.basename(r.filePath); });
+let folder = null;
+on('folder', async () => { const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'] }); folder = r.canceled ? null : r.filePaths[0]; return !!folder; });
+on('put', async (name, data) => { if (!folder) return; await fs.promises.writeFile(path.join(folder, path.basename(name)), Buffer.from(data)); });
+on('shown', () => { if (folder) shell.openPath(folder); });
+on('bar', b => { set.bar = b; write('settings.json', JSON.stringify(set)); });
+on('opt', o => { set.opt = o; write('settings.json', JSON.stringify(set)); });
+
+// ---- printers
+on('printers', async () => (await win.webContents.getPrintersAsync()).map(p => ({ name: p.name, title: p.displayName || p.name, main: !!p.isDefault })));
+on('address', (h, p) => { if (!/^[A-Za-z0-9.\-]{0,80}$/.test(h) || !(p > 0 && p < 65536)) return false; set.host = h; set.port = p; write('settings.json', JSON.stringify(set)); return true; });
+const dial = ms => new Promise((ok, no) => { const s = net.connect({ host: set.host, port: set.port }); const t = setTimeout(() => { s.destroy(); no(new Error('wifi')); }, ms); s.once('connect', () => { clearTimeout(t); ok(s); }); s.once('error', () => { clearTimeout(t); no(new Error('wifi')); }); });
+let line = null;
+/* the printer's own name, asked over the same port it prints on */
+let ident = {};
+on('probe', async () => {
+  if (!set.host) return null; if (line) return { ok: true, name: ident[set.host] || '' };
+  try {
+    const s = await dial(2500), k = set.host; if (ident[k] !== undefined) { s.destroy(); return { ok: true, name: ident[k] }; }
+    const name = await new Promise(ok => { let b = ''; const end = () => { clearTimeout(t); ok(((/@PJL INFO ID\s+"?([^"\r\n\f]+)/i.exec(b) || [])[1] || '').trim()); }, t = setTimeout(end, 1500); s.on('data', d => { b += d.toString('latin1'); if (/INFO ID\s+"?[^\r\n]+[\r\n]/i.test(b)) end(); }); s.on('close', end); s.on('error', end); s.write('\x1b%-12345X@PJL\r\n@PJL INFO ID\r\n\x1b%-12345X'); }); s.destroy(); ident[k] = name; return { ok: true, name };
+  } catch { return { ok: false, name: ident[set.host] || '' }; }
+});
+on('rawOpen', async () => { if (line) throw new Error('busy'); const s = await dial(6000); s.setNoDelay(true); s.bad = false; s.on('error', () => { s.bad = true; }); s.on('close', () => { s.bad = true; }); s.resume(); line = s; });
+on('rawSend', b => new Promise((ok, no) => { const s = line; if (!s || s.bad) return no(new Error('lost')); const end = () => no(new Error('lost')); s.once('close', end); s.write(Buffer.from(b), e => { s.off('close', end); e ? no(new Error('lost')) : ok(); }); }));
+on('rawClose', kill => new Promise(ok => { const s = line; line = null; if (!s) return ok(); if (kill || s.bad) { s.destroy(); return ok(); } const t = setTimeout(() => { s.destroy(); ok(); }, 4000); s.once('close', () => { clearTimeout(t); ok(); }); s.end(); }));
+on('print', async (name, o, data) => {
+  const known = (await win.webContents.getPrintersAsync()).some(p => p.name === name); if (!known) throw new Error('printer');
+  const n = Math.max(1, Math.min(99, o.copies | 0)), paper = ['A4', 'A5', 'Legal'].includes(o.paper) ? o.paper : 'A4';
+  const f = path.join(os.tmpdir(), 'easypdf-' + require('crypto').randomUUID() + '.pdf'); await fs.promises.writeFile(f, Buffer.from(data), { mode: 0o600 });
+  const exe = WIN ? path.join(app.isPackaged ? process.resourcesPath : path.join(__dirname, 'res'), 'SumatraPDF.exe') : 'lp';
+  const args = WIN ? ['-print-to', name, '-silent', '-exit-when-done', '-print-settings', [n + 'x', o.duplex ? (o.short ? 'duplexshort' : 'duplexlong') : 'simplex', 'noscale', 'paper=' + paper.toLowerCase()].join(','), f]
+    : ['-d', name, '-n', String(n), '-t', String(o.title || 'Easy PDF').slice(0, 80), '-o', 'media=' + paper, '-o', 'sides=' + (o.duplex ? 'two-sided-' + (o.short ? 'short' : 'long') + '-edge' : 'one-sided'), '-o', 'print-scaling=none', '-o', 'collate=true', '--', f];
+  try { await new Promise((ok, no) => execFile(exe, args, { timeout: 180000, windowsHide: true }, e => e ? no(new Error('print')) : ok())); } finally { setTimeout(() => fs.unlink(f, () => { }), WIN ? 20000 : 1000); }
+});
+
+// ---- saved passwords
+on('v', (what, a) => {
+  switch (what) {
+    case 'info': return { saved: vault.size, code: vault.hasCode };
+    case 'enter': return { ok: vault.enter(String(a)) };
+    case 'code': return vault.setCode(String(a));
+    case 'all': return vault.all(); case 'worked': return vault.worked(a); case 'add': return vault.add(a);
+    case 'remove': return vault.remove(a | 0); case 'show': return vault.show(a | 0);
+    case 'wipe': return vault.wipe(); case 'lock': return vault.lock();
+    case 'hide': return win.setContentProtection(!!a);
+  }
+});
+
+// ---- the PDF tools: their own window area, their own storage, no internet
+const TOOLS = () => app.isPackaged ? path.join(process.resourcesPath, 'tools') : path.join(__dirname, 'tools');
+const MIME = { html: 'text/html; charset=utf-8', js: 'text/javascript', mjs: 'text/javascript', css: 'text/css', json: 'application/json', wasm: 'application/wasm', svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', woff2: 'font/woff2', woff: 'font/woff', ttf: 'font/ttf', otf: 'font/otf', ico: 'image/x-icon', pdf: 'application/pdf' };
+let tv = null, given = [], made = [], ts = null; const SKIN = () => fs.readFileSync(path.join(__dirname, 'ui/tools.css'), 'utf8'), HOOK = () => fs.readFileSync(path.join(__dirname, 'ui/tools-page.js'), 'utf8');
+function toolSession() {
+  if (ts) return ts; ts = session.fromPartition('persist:tools'); const root = TOOLS(), H = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp', 'Cross-Origin-Resource-Policy': 'same-origin', 'Cache-Control': 'no-cache' };
+  ts.protocol.handle('app', async r => {
+    const u = new URL(r.url); if (u.host != 'tools') return new Response('', { status: 404 }); let p = decodeURIComponent(u.pathname);
+    if (p.startsWith('/__doc/')) { const d = given[+p.slice(7)]; return d ? new Response(d.data, { headers: { ...H, 'Content-Type': 'application/octet-stream' } }) : new Response('', { status: 404 }); }
+    const f = path.normalize(path.join(root, p)); if (!f.startsWith(root + path.sep)) return new Response('', { status: 404 });
+    try { const st = await fs.promises.stat(f); if (!st.isFile()) throw 0; const s = fs.createReadStream(f); return new Response(require('stream').Readable.toWeb(s), { headers: { ...H, 'Content-Length': String(st.size), 'Content-Type': MIME[f.split('.').pop()] || 'application/octet-stream' } }); } catch { return new Response('', { status: 404 }); }
+  });
+  ts.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] }, (d, cb) => cb({ cancel: true })); ts.setPermissionRequestHandler((w, p, cb) => cb(p == 'clipboard-sanitized-write'));
+  ts.on('will-download', (e, it) => { const dir = fs.mkdtempSync(path.join(app.getPath('temp'), 'easypdf-')), name = path.basename(it.getFilename()) || 'file', f = path.join(dir, name); it.setSavePath(f); it.once('done', (x, st) => { if (st != 'completed' || !win) return; made.push(f); win.webContents.send('made', { id: made.length - 1, name }); }); });
+  return ts;
+}
+function dropTool() { if (!tv) return; const v = tv; tv = null; given = []; if (win) win.contentView.removeChildView(v); v.webContents.close(); }
+const box = b => ({ x: b.x | 0, y: b.y | 0, width: Math.max(1, b.w | 0), height: Math.max(1, b.h | 0) });
+on('toolOpen', async (id, docs, b) => {
+  if (!/^[a-z0-9-]+$/.test(id) || !fs.existsSync(path.join(TOOLS(), id + '.html'))) throw new Error('tool'); dropTool(); given = docs.map(d => ({ name: String(d.name), data: Buffer.from(d.data) }));
+  const v = tv = new WebContentsView({ webPreferences: { session: toolSession(), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false } }); v.setBackgroundColor('#f4f5f7'); v.setVisible(false); win.contentView.addChildView(v); v.setBounds(box(b));
+  const w = v.webContents; w.setWindowOpenHandler(() => ({ action: 'deny' })); w.on('will-navigate', e => { const u = new URL(e.url); if (u.protocol != 'app:' || u.host != 'tools' || !u.pathname.endsWith('/' + id + '.html')) { e.preventDefault(); if (win) win.webContents.send('toolLeft'); } });
+  w.on('dom-ready', () => w.insertCSS(SKIN()).catch(() => { })); w.on('will-prevent-unload', e => e.preventDefault()); await w.loadURL('app://tools/' + id + '.html'); if (tv != v) return false;
+  await w.executeJavaScript(`(${HOOK()})(${JSON.stringify(given.map(d => d.name))})`); if (tv == v) { v.setVisible(true); w.focus(); } return true;
+});
+on('toolBox', b => tv && tv.setBounds(box(b))); on('toolShow', s => tv && tv.setVisible(!!s)); on('toolClose', dropTool);
+/* the open tool's own controls, for Claude to read and use */
+const CTL = function (acts) {
+  const seen = e => { const r = e.getBoundingClientRect(), s = getComputedStyle(e); return r.width > 1 && r.height > 1 && s.visibility != 'hidden' && s.display != 'none' && !e.closest('.easy-hide'); }, cut = s => String(s || '').replace(/\s+/g, ' ').trim().slice(0, 90);
+  const label = e => cut(e.getAttribute('aria-label') || e.labels && e.labels[0] && e.labels[0].textContent || e.placeholder || e.title || e.textContent || e.name || e.id || e.previousElementSibling && e.previousElementSibling.textContent), list = [...document.querySelectorAll('input:not([type=file]):not([type=hidden]),select,textarea,button,[role=button],[contenteditable=true]')].filter(e => (seen(e) || /checkbox|radio/.test(e.type) && e.labels && e.labels[0] && seen(e.labels[0]))).slice(0, 80); const bad = [];
+  if (acts) { const old = window.__easy || []; for (const a of acts) { const e = old[a.control - 1]; if (!e || !e.isConnected) { bad.push(a.control); continue; } if (a.value === undefined || a.value === null) { e.click(); continue; } const v = a.value; if (e.type == 'checkbox' || e.type == 'radio') { if (e.checked != (v === true || v === 'true')) e.click(); continue; } if (e.tagName == 'SELECT') { const o = [...e.options].find(o => o.value == v || cut(o.textContent).toLowerCase() == String(v).toLowerCase()); if (!o) { bad.push(a.control); continue; } e.value = o.value; } else if (e.isContentEditable) e.textContent = v; else { const p = Object.getPrototypeOf(e), d = Object.getOwnPropertyDescriptor(p, 'value'); d.set.call(e, String(v)); } e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); } return { bad }; }
+  window.__easy = list; const text = cut((document.getElementById('tool-uploader') || document.body).innerText).slice(0, 90), out = [...document.querySelectorAll('textarea,pre')].filter(seen).map(e => e.value || e.textContent).join('\n').slice(0, 6000);
+  return { controls: list.map((e, i) => ({ control: i + 1, kind: e.tagName == 'SELECT' ? 'choice' : e.tagName == 'INPUT' ? e.type : e.tagName == 'TEXTAREA' ? 'text' : 'button', name: label(e), ...(e.disabled ? { disabled: true } : {}), ...(e.tagName == 'SELECT' ? { value: e.value, options: [...e.options].slice(0, 30).map(o => cut(o.textContent)) } : /checkbox|radio/.test(e.type) ? { value: e.checked } : 'value' in e && e.tagName != 'BUTTON' && e.type != 'password' ? { value: cut(e.value) } : {}) })), screen: text, text: out };
+};
+on('toolCtl', async acts => { if (!tv) return null; return tv.webContents.executeJavaScript(`(${CTL})(${JSON.stringify(acts || null)})`); });
+on('toolPic', async () => { if (!tv) return null; const p = await tv.webContents.capturePage(); return p.resize({ width: Math.min(1100, p.getSize().width) }).toJPEG(80); });
+on('ai', async (what, a) => {
+  if (what == 'info') return { key: ai.has, model: set.model || 'fast' }; if (what == 'key') return ai.set(a); if (what == 'model') { set.model = a == 'best' ? 'best' : 'fast'; write('settings.json', JSON.stringify(set)); return true; }
+  if (what == 'stop') return ai.stop(); if (what == 'ask') return ai.ask(a, set.model, t => win && win.webContents.send('said', t));
+});
+on('madeSave', async i => { if (!made[i]) return ''; const r = await dialog.showSaveDialog(win, { defaultPath: path.basename(made[i]) }); if (r.canceled) return ''; await fs.promises.copyFile(made[i], r.filePath); return path.basename(r.filePath); });
+on('madeOpen', async i => made[i] ? { name: path.basename(made[i]), data: await fs.promises.readFile(made[i]) } : null);
+app.on('will-quit', () => { for (const f of made) try { fs.rmSync(path.dirname(f), { recursive: true, force: true }); } catch { /* in use */ } });
+
+// ---- a laid-out table to a PDF, drawn by a window nobody sees
+let sheetHtml = '';
+on('toPdf', async html => {
+  const s = session.fromPartition('sheet'); if (!s.protocol.isProtocolHandled('app')) { s.protocol.handle('app', () => new Response(sheetHtml, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'" } })); s.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*', 'file://*/*'] }, (d, cb) => cb({ cancel: true })); }
+  sheetHtml = String(html); const w = new BrowserWindow({ show: false, webPreferences: { session: s, sandbox: true, javascript: false } });
+  try { await w.loadURL('app://sheet/'); return await w.webContents.printToPDF({ preferCSSPageSize: true, printBackground: true, margins: { marginType: 'none' } }); } finally { sheetHtml = ''; w.destroy(); }
+});

@@ -1,0 +1,5 @@
+Easy PDF is free software under the GNU AGPL, version 3 or later. Full text: LICENSE.
+Printer language ported from brlaser, (c) 2013 Peter De Wachter, GNU GPL 2 or later.
+SumatraPDF (Windows printing), GNU GPL 3, https://www.sumatrapdfreader.org
+PDF.js, Apache 2.0, Mozilla. pdf-lib, MIT, Andrew Dillon. qpdf, Apache 2.0, Jay Berkenbilt. Electron, MIT. SheetJS Community Edition, Apache 2.0, SheetJS LLC.
+PDF tools from BentoPDF, https://github.com/alam00000/bentopdf, GNU AGPL 3, with its bundled engines: PyMuPDF and Ghostscript (AGPL 3), Coherent PDF (AGPL 3), LibreOffice (MPL 2.0), Tesseract (Apache 2.0), PDFium (BSD). Icons: Phosphor, MIT. Fonts: Noto, SIL OFL 1.1.

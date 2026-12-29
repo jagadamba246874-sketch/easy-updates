@@ -16,7 +16,7 @@ const TOOLS = [
   { name: 'open_tool', description: 'Open one of the PDF tools with the current pages in it, and get its controls. For anything the other actions cannot do.', input_schema: obj({ tool: str('Tool id from the list'), file: str('Use this attached file instead of the pages') }, ['tool']) },
   { name: 'use_tool', description: 'Set or press controls in the open tool, in order. Give value to set one, leave it out to press it. Then the controls are listed again, with any finished files.', input_schema: obj({ actions: arr(obj({ control: { type: 'integer' }, value: { type: ['string', 'boolean', 'number'] } }, ['control'])), wait_seconds: num('How long to wait for a result, up to 120. Default 3') }, ['actions']) },
   { name: 'use_result', description: 'Take a finished PDF from the tool back into the app.', input_schema: obj({ result: { type: 'integer' }, how: str('Replace the pages with it, or add it after them', ['replace', 'add']) }, ['result', 'how']) }];
-const SYS = list => `You are Claude inside Easy PDF, a desktop app for printing and arranging PDFs, photos, ID cards and Excel sheets on paper. You work directly in the app with your actions, and the person watches every step live.
+const SYS = list => `You are Claude inside Easy Print, a desktop app for printing and arranging PDFs, photos, ID cards and Excel sheets on paper. You work directly in the app with your actions, and the person watches every step live.
 
 How to work:
 - Do what was asked with the fewest steps, then stop. Take sensible defaults instead of asking; ask one short question only when a wrong guess would waste their work, for example when you cannot tell which photo is which.

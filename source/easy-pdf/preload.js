@@ -1,5 +1,5 @@
 const { contextBridge, ipcRenderer } = require('electron');
-const N = {}; for (const n of ['start', 'pick', 'recent', 'save', 'folder', 'put', 'shown', 'opt', 'printers', 'address', 'probe', 'rawOpen', 'rawSend', 'rawClose', 'print', 'v', 'bar', 'toolOpen', 'toolBox', 'toolShow', 'toolClose', 'madeSave', 'madeOpen', 'toPdf', 'update', 'restart', 'ai', 'toolCtl', 'toolPic', 'menus', 'thumb', 'recentDo', 'dirty', 'closeNow', 'prefs']) N[n] = (...a) => ipcRenderer.invoke(n, ...a);
+const N = {}; for (const n of ['start', 'pick', 'recent', 'save', 'folder', 'put', 'shown', 'opt', 'printers', 'address', 'probe', 'rawOpen', 'rawSend', 'rawClose', 'print', 'v', 'bar', 'toolOpen', 'toolBox', 'toolShow', 'toolClose', 'madeSave', 'madeOpen', 'toPdf', 'update', 'restart', 'ai', 'toolCtl', 'toolPic', 'menus', 'thumb', 'recentDo', 'dirty', 'closeNow', 'prefs', 'setup']) N[n] = (...a) => ipcRenderer.invoke(n, ...a);
 N.made = f => ipcRenderer.on('made', (e, x) => f(x)); N.left = f => ipcRenderer.on('toolLeft', () => f());
 N.closing = f => ipcRenderer.on('closing', () => f());
 N.act = f => ipcRenderer.on('act', (e, x) => f(x));

@@ -57,7 +57,7 @@ final class Layout {
                             m[3] * DOTS, m[4] * DOTS, (m[5] - ORIGIN_Y) * DOTS};
     }
 
-    // two round dots at 45 degrees per tile: 106 lines per inch; at 1200 dpi each dot is rounder; photos then repeat every line once, so a page fits the printer's 8 MB
+    // two round dots at 45 degrees per tile: 106 lines per inch; photo pages always use 600 dpi, because a full one at 1200 is more than the printer's 8 MB can hold
     static int[] screen(final int n) {
         final double[] v = new double[n * n]; Integer[] order = new Integer[n * n]; int[] s = new int[n * n];
         for (int i = 0; i < n * n; i++) { double x = i % n + .5, y = i / n + .5; v[i] = Math.rint((Math.cos(2 * Math.PI * (x + y) / n) + Math.cos(2 * Math.PI * (x - y) / n)) * 1e6) / 1e6 + turn(x, y, n, 0); order[i] = i; }
@@ -70,16 +70,24 @@ final class Layout {
         for (int k = 0; k < 2; k++) { double cx = ink ? k * h : h - k * h, cy = k * h, dx = ((x - cx + h) % n + n) % n - h, dy = ((y - cy + h) % n + n) % n - h, d = dx * dx + dy * dy; if (d < best) { best = d; a = dx; b = dy; dot = k; } }
         return ((b + h) * n + a + h) * 1e-7 + dot * 1e-9;
     }
-    private static final int[] SCREEN = screen(8), FINE = screen(16), PHOTO = tone(1.35), PHOTO_FINE = tone(1.35), TEXT = new int[256];
+    private static final int[] SCREEN = screen(8), FINE = screen(16), PHOTO = tone(1.35), TEXT = new int[256], TEXT_FINE = new int[256];
+    /** How dark a grey really came out on an HL-L2320D at 1200 dpi: {ink laid down, darkness seen}. */
+    private static final double[][] SEEN = {{0, 0}, {.044, .22}, {.136, .35}, {.227, .6}, {.32, .74}, {.41, .8}, {.5, .84}, {.59, .9}, {.69, .98}, {1, 1}};
     /** Toner spreads, so greys are laid down lighter; nearly black stays solid. */
     private static int[] tone(double k) { int[] t = new int[256]; for (int i = 0; i < 256; i++) { double ink = 1 - i / 255.0; t[i] = ink > .95 ? 255 : (int) Math.round(255 * Math.pow(ink, k)); } return t; }
-    static { for (int i = 0; i < 256; i++) TEXT[i] = (int) Math.round(255 * Math.max(0, Math.min(1, (1 - i / 255.0 - .04) / .84))); }
+    static {
+        for (int i = 0; i < 256; i++) {
+            double ink = 1 - i / 255.0, plain = Math.max(0, Math.min(1, (ink - .04) / .84)), less = 1; TEXT[i] = (int) Math.round(255 * plain);
+            for (int k = 1; k < SEEN.length; k++) if (ink <= SEEN[k][1]) { less = SEEN[k - 1][0] + (SEEN[k][0] - SEEN[k - 1][0]) * (ink - SEEN[k - 1][1]) / (SEEN[k][1] - SEEN[k - 1][1]); break; }
+            TEXT_FINE[i] = ink >= .88 ? 255 : (int) Math.round(255 * (.8 * less + .2 * plain));
+        }
+    }
 
     static int grey(int p) { return (((p >> 16) & 255) * 77 + ((p >> 8) & 255) * 151 + (p & 255) * 28) >> 8; }
 
     /** One row of ARGB pixels to bits, 1 = black. */
     void toBits(int[] px, int offset, int width, int row, boolean text, byte[] out) {
-        int n = fine ? 16 : 8, base = row % n * n, c = 0; int[] tone = text ? TEXT : fine ? PHOTO_FINE : PHOTO, s = fine ? FINE : SCREEN;
+        int n = fine ? 16 : 8, base = row % n * n, c = 0; int[] tone = text ? fine ? TEXT_FINE : TEXT : PHOTO, s = fine ? FINE : SCREEN;
         java.util.Arrays.fill(out, (byte) 0);
         for (int x = 0; x < width; x++) {
             int p = px[offset + x], t = s[base + c]; if (++c == n) c = 0;

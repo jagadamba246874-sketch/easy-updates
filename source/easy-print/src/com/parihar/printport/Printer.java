@@ -71,7 +71,6 @@ final class Printer {
     }
 
     private static void send(Context c, Source src, Options o, Listener l) throws IOException {
-        Layout lay = Layout.of(o.paper, o.fine);
         float[][] boxes = "fit".equals(o.margin) || "page".equals(o.margin) ? null : src.boxes(o.pages);
         int n = o.pages.length, total = n * o.copies;
         File dir = Doc.freshDir(c, "spool");
@@ -80,24 +79,25 @@ final class Printer {
             s.setTcpNoDelay(true);
             OutputStream out = new BufferedOutputStream(s.getOutputStream(), 65536);
             out.write(BrotherJob.begin(o.name));
-            out.write(BrotherJob.header(o.paper, o.duplex, o.economy, o.fine));
             int done = 0;
             boolean stop = false;
+            // each sheet is finished on the phone first, so a slow page never leaves the printer half fed; the resolution can change between sheets
+            int per = o.duplex ? 2 : 1; boolean[] fine = new boolean[(n + per - 1) / per]; Boolean set = null;
             for (int copy = 0; copy < o.copies && !stop; copy++) {
-                for (int i = 0; i < n; i++) {
-                    if (l.cancelled()) { stop = true; break; }
-                    l.step("printing", done, total);
-                    File f = new File(dir, i + ".page");
+                for (int sheet = 0; sheet < fine.length && !stop; sheet++) {
+                    int from = sheet * per, to = Math.min(n, from + per);
                     if (copy == 0) {
-                        // the page is finished on the phone first, so a slow page never leaves the printer half fed
-                        OutputStream fo = new BufferedOutputStream(new FileOutputStream(f), 65536);
-                        try { render(src, o.pages[i], boxes == null ? null : boxes[o.pages[i]], lay, o, o.duplex && o.longEdge && i % 2 == 1, fo); } finally { fo.close(); }
+                        l.step("printing", done, total);
+                        fine[sheet] = o.fine; for (int i = from; i < to && fine[sheet]; i++) fine[sheet] = isText(src, o.pages[i], o);
+                        if (fine[sheet]) for (int i = from; i < to && fine[sheet]; i++) if (make(src, o, boxes, i, true, dir) > HEAVY) fine[sheet] = false;
+                        if (!fine[sheet]) for (int i = from; i < to; i++) make(src, o, boxes, i, false, dir);
                     }
-                    sendFile(f, out); out.flush();
-                    done++;
+                    if (l.cancelled()) { stop = true; break; }
+                    if (set == null || set != fine[sheet]) { out.write(BrotherJob.header(o.paper, o.duplex, o.economy, fine[sheet])); set = fine[sheet]; }
+                    for (int i = from; i < to; i++) { l.step("printing", done, total); sendFile(new File(dir, i + ".page"), out); out.flush(); done++; }
+                    // an odd last page would otherwise share its sheet with the next copy
+                    if (o.duplex && to - from == 1 && copy < o.copies - 1) blank(Layout.of(o.paper, fine[sheet]), out);
                 }
-                // an odd last page would otherwise share its sheet with the next copy
-                if (!stop && o.duplex && n % 2 == 1 && copy < o.copies - 1) blank(lay, out);
             }
             out.write(BrotherJob.end(o.name)); out.flush();
             l.step("finishing", done, total);
@@ -112,6 +112,12 @@ final class Printer {
         }
     }
 
+    private static long make(Source src, Options o, float[][] boxes, int i, boolean fine, File dir) throws IOException {
+        File f = new File(dir, i + ".page"); OutputStream fo = new BufferedOutputStream(new FileOutputStream(f), 65536);
+        try { render(src, o.pages[i], boxes == null ? null : boxes[o.pages[i]], Layout.of(o.paper, fine), o, o.duplex && o.longEdge && i % 2 == 1, fo, isText(src, o.pages[i], o)); } finally { fo.close(); }
+        return f.length();
+    }
+
     private static void sendFile(File f, OutputStream out) throws IOException {
         InputStream in = new FileInputStream(f);
         try { byte[] b = new byte[65536]; int k; while ((k = in.read(b)) > 0) out.write(b, 0, k); } finally { in.close(); }
@@ -121,15 +127,14 @@ final class Printer {
         BrotherJob.page(out, lay.lines, lay.lineBytes, new BrotherJob.Rows() { public void next(byte[] line) { Arrays.fill(line, (byte) 0); } });
     }
 
-    private static void render(final Source src, final int page, float[] box, final Layout lay, final Options o, boolean back, OutputStream out) throws IOException {
+    private static void render(final Source src, final int page, float[] box, final Layout lay, final Options o, boolean back, OutputStream out, final boolean text) throws IOException {
         final int W = lay.lineBytes * 8, BAND = 512;
         final double[] m = lay.place(src.width(page), src.height(page), box, Layout.margins(src.photo(page) && "page".equals(o.margin) ? "fit" : o.margin, o.mm), "auto".equals(o.orient) ? src.width(page) > src.height(page) : "wide".equals(o.orient), back);
         final Bitmap b = Bitmap.createBitmap(W, BAND, Bitmap.Config.ARGB_8888);
         final int[] px = new int[W * 32];
-        final boolean text = "auto".equals(o.quality) ? !(src.photo(page) || looksLikePhoto(src, page)) : "text".equals(o.quality);
         try {
             BrotherJob.page(out, lay.lines, lay.lineBytes, new BrotherJob.Rows() {
-                int y = 0; byte[] last = null;
+                int y = 0;
                 public void next(byte[] line) throws IOException {
                     int in = y % BAND;
                     if (in == 0) {
@@ -139,13 +144,16 @@ final class Printer {
                         src.draw(page, b, k);
                     }
                     if (in % 32 == 0) b.getPixels(px, 0, W, 0, in, W, 32);
-                    if (lay.fine && !text && y % 2 == 1) System.arraycopy(last, 0, line, 0, line.length); else { lay.toBits(px, (in % 32) * W, W, y, text, line); if (lay.fine && !text) last = line.clone(); }
+                    lay.toBits(px, (in % 32) * W, W, y, text, line);
                     y++;
                 }
             });
         } finally { b.recycle(); }
     }
 
+    /** A 1200 dpi page bigger than this is printed at 600 instead. */
+    private static final long HEAVY = 2000000;
+    private static boolean isText(Source src, int page, Options o) throws IOException { return "auto".equals(o.quality) ? !(src.photo(page) || looksLikePhoto(src, page)) : "text".equals(o.quality); }
     private static boolean looksLikePhoto(Source src, int page) throws IOException {
         float k = 700 / Math.max(src.width(page), src.height(page)); int w = Math.max(12, Math.round(src.width(page) * k)), h = Math.max(12, Math.round(src.height(page) * k)); Bitmap b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         try { b.eraseColor(Color.WHITE); Matrix m = new Matrix(); m.setScale(k, k); src.draw(page, b, m); int[] px = new int[w * h]; b.getPixels(px, 0, w, 0, 0, w, h); return Layout.photo(px, w, h); } finally { b.recycle(); }

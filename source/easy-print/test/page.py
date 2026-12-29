@@ -15,7 +15,7 @@ def num(x,y,n):
 def head(y,n,title,look):
     num(66,y,n); t(84,y+1,title,12,B); t(84,y+14,look,9.5)
 c.setLineWidth(.8); c.rect(22,22,W-44,H-44); edges()
-t(56,76,'1200 dpi test',24,B); t(539,76,'Page 1 of 2',13,B,'r'); t(56,94,'Prints first. Light page: text and lines.',10.5)
+t(56,76,'1200 dpi test',24,B); t(539,76,'Page 1 of 2',13,B,'r'); t(539,94,'Test 2',10.5,R,'r'); t(56,94,'Prints first. Light page: text and lines.',10.5)
 head(124,1,'Small text','Find the smallest line you can read easily. Good: 4 pt is readable.')
 y=146
 for s in (3,4,5,6,8,10,12):
@@ -41,12 +41,12 @@ for i in range(12):
 y3=y2+96
 head(y3,5,'Frame and edges','Good: the outer frame shows on all four sides, and TOP is where you expect it.')
 c.setLineWidth(1); c.roundRect(56,H-(y3+84),483,56,8)
-t(70,y3+47,'What this page tells you',11,B); t(70,y3+63,'If page 1 came out complete: 1200 dpi works for text, bills and price lists.',10); t(70,y3+76,'If it is blank, cut off or never came: 1200 dpi does not work on this printer.',10)
+t(70,y3+47,'What this page tells you',11,B); t(70,y3+63,'If page 1 came out complete: 1200 dpi works for text, bills and price lists.',10); t(70,y3+76,'Compare the 12 shades with the last test: they should now be lighter and all different.',10)
 c.showPage()
 c.linearGradient(0,H,W,0,(Color(.12,.12,.12),Color(.92,.92,.92),Color(.3,.3,.3)))
 def box(x,y,w,h): c.setFillColor(white); c.roundRect(x,H-y-h,w,h,8,fill=1,stroke=0)
 edges(black,white)
-box(56,56,483,48); t(70,78,'1200 dpi test',16,B); t(525,78,'Page 2 of 2',13,B,'r'); t(70,95,"Prints second. Full dark page: heavy on the printer's memory.",10)
+box(56,56,483,48); t(70,78,'1200 dpi test',16,B); t(525,78,'Page 2 of 2',13,B,'r'); t(70,95,"Prints second. Photo page: printed with 600 dpi dots so it fits the memory.",10)
 def lab(x,y,n,a,b,w=226): box(x,y,w,34); num(x+18,y+17,n); t(x+36,y+15,a,10.5,B); t(x+36,y+27,b,8.5)
 for i in range(6):
     x=132+i%3*165; y=210+i//3*170
@@ -57,5 +57,5 @@ for i in range(20): g=i/19; c.setFillColor(Color(g,g,g)); c.rect(56+i*24.15,H-56
 c.setStrokeColor(white); c.setLineWidth(1); c.rect(56,H-568,483,44)
 lab(56,578,8,'Black to white','Good: most of the 20 steps look different.'); lab(313,578,9,'Bottom of the page','Good: BOTTOM is printed below.')
 box(56,640,483,104); t(70,662,'What this page tells you',11,B)
-for i,s in enumerate(('Complete to the bottom: 1200 dpi works for photos too. Keep it.','Cut off part way, or never came: not enough memory. Photos need 600 dpi.','Joined, wavy dots: photos look no better than at 600 dpi.','Error light blinking: press Go once on the printer to clear it.')): t(70,681+i*16,s,10)
+for i,s in enumerate(('Complete to the bottom: text at 1200 and photos at 600 work together. Keep it.','Cut off part way, or never came: mixed pages are still too big. Tell Claude.','Balls too dark or too light: send a photo of this page.','Error light blinking: press Go once on the printer to clear it.')): t(70,681+i*16,s,10)
 c.save()

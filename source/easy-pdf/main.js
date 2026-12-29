@@ -35,7 +35,7 @@ app.on('second-instance', (e, argv, cwd) => push(argv.slice(1).filter(x => !x.st
 
 // ---- window
 function create() {
-  win = new BrowserWindow({ width: 1280, height: 820, minWidth: 980, minHeight: 640, show: false, backgroundColor: '#f4f5f7', title: 'Easy PDF', titleBarStyle: 'hidden',
+  win = new BrowserWindow({ width: 1280, height: 820, minWidth: 980, minHeight: 640, show: false, backgroundColor: '#f4f5f7', title: 'Easy Print', titleBarStyle: 'hidden',
     ...(MAC ? { trafficLightPosition: { x: 16, y: 15 } } : { titleBarOverlay: { color: '#dcdfe6', symbolColor: '#5b5e66', height: 43 } }),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false } });
   win.loadURL('app://ui/index.html'); win.once('ready-to-show', () => win.show());
@@ -59,6 +59,11 @@ const on = (n, f) => ipcMain.handle(n, (e, ...a) => { if (!win || e.senderFrame 
 on('start', async () => { ready = true; Up.started(); if (!look.t) { setTimeout(() => look().catch(() => { }), 4000); look.t = setInterval(() => look().catch(() => { }), 36e5 * 4); } const q = queue.splice(0); if (q.length) setTimeout(() => push(q), 0); return { mac: MAC, version: VER, fresh, host: set.host, port: set.port, opt: set.opt, bar: set.bar, recent: recents(), saved: vault.size, code: vault.hasCode }; });
 on('pick', async o => { const r = await dialog.showOpenDialog(win, { properties: ['openFile', 'multiSelections'], filters: o == 'photo' ? [{ name: 'Photos', extensions: ['jpg', 'jpeg', 'png', 'webp', 'bmp'] }] : [{ name: 'All files', extensions: ['pdf', 'jpg', 'jpeg', 'png', 'webp', 'bmp', 'heic', 'heif', 'xlsx', 'xlsm', 'xls', 'csv', 'ods', 'docx', 'doc', 'odt', 'rtf', 'pptx', 'ppt', 'odp', 'txt'] }] }); return r.canceled ? [] : load(r.filePaths); });
 const look = async () => { fresh = await Up.check(VER) || ''; if (fresh && win) win.webContents.send('fresh', fresh); return fresh; };
+/* the app was first called Easy PDF: an updated old copy renames its Windows shortcuts and can offer the newly named setup */
+const OLD = app.isPackaged ? /Easy PDF(\.exe)?$/.test(process.execPath) : !!process.env.EASY_OLD, FILES = process.env.EASY_FILES && !app.isPackaged ? process.env.EASY_FILES : 'https://github.com/jagadamba246874-sketch/easy-updates/releases/latest/download/', SETUP = FILES + (MAC ? 'Easy-Print-Mac.zip' : 'Easy-Print-Setup.exe');
+const rename = dirs => { for (const d of dirs) try { const a = path.join(d, 'Easy PDF.lnk'), b = path.join(d, 'Easy Print.lnk'); if (fs.existsSync(a) && !fs.existsSync(b)) fs.renameSync(a, b); } catch { /* not ours to change */ } };
+if (OLD && (WIN || process.env.EASY_LINKS)) rename(WIN ? [app.getPath('desktop'), path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs')] : [process.env.EASY_LINKS]);
+on('setup', async get => { if (!OLD) return false; if (get) return void shell.openExternal(SETUP); try { return (await enet.fetch(SETUP, { method: 'HEAD', cache: 'no-store' })).ok; } catch { return false; } });
 on('update', look); on('restart', () => { app.relaunch(); app.quit(); });
 on('recent', id => { const p = set.recent.find(p => rid(p) === id); return p ? load([p]) : []; });
 on('thumb', (id, b) => { if (!/^[0-9a-f]{40}$/.test(id) || b.length > 4e5) return; fs.mkdirSync(path.dirname(pic(id)), { recursive: true }); fs.writeFileSync(pic(id), Buffer.from(b), { mode: 0o600 }); });
@@ -103,7 +108,7 @@ on('print', async (name, o, data) => {
   const f = path.join(os.tmpdir(), 'easypdf-' + require('crypto').randomUUID() + '.pdf'); await fs.promises.writeFile(f, Buffer.from(data), { mode: 0o600 });
   const exe = WIN ? path.join(app.isPackaged ? process.resourcesPath : path.join(__dirname, 'res'), 'SumatraPDF.exe') : 'lp';
   const args = WIN ? ['-print-to', name, '-silent', '-exit-when-done', '-print-settings', [n + 'x', o.duplex ? (o.short ? 'duplexshort' : 'duplexlong') : 'simplex', 'noscale', 'paper=' + paper.toLowerCase()].join(','), f]
-    : ['-d', name, '-n', String(n), '-t', String(o.title || 'Easy PDF').slice(0, 80), '-o', 'media=' + paper, '-o', 'sides=' + (o.duplex ? 'two-sided-' + (o.short ? 'short' : 'long') + '-edge' : 'one-sided'), '-o', 'print-scaling=none', '-o', 'collate=true', '--', f];
+    : ['-d', name, '-n', String(n), '-t', String(o.title || 'Easy Print').slice(0, 80), '-o', 'media=' + paper, '-o', 'sides=' + (o.duplex ? 'two-sided-' + (o.short ? 'short' : 'long') + '-edge' : 'one-sided'), '-o', 'print-scaling=none', '-o', 'collate=true', '--', f];
   try { await new Promise((ok, no) => execFile(exe, args, { timeout: 180000, windowsHide: true }, e => e ? no(new Error('print')) : ok())); } finally { setTimeout(() => fs.unlink(f, () => { }), WIN ? 20000 : 1000); }
 });
 
@@ -160,12 +165,13 @@ on('ai', async (what, a) => {
   if (what == 'info') return { key: ai.has, model: ['sonnet', 'opus'].includes(set.model) ? set.model : 'haiku' }; if (what == 'key') return ai.set(a); if (what == 'model') { set.model = ['sonnet', 'opus'].includes(a) ? a : 'haiku'; write('settings.json', JSON.stringify(set)); return true; }
   if (what == 'stop') return ai.stop(); if (what == 'ask') return ai.ask(a, set.model, t => win && win.webContents.send('said', t));
 });
+app.setAboutPanelOptions({ applicationName: 'Easy Print', applicationVersion: VER.replace(/^(\d+\.\d+)\.0$/, '$1'), version: '', copyright: 'GNU AGPL 3' });
 /* Mac: the same menus at the top of the screen */
 on('menus', tree => {
   if (!MAC) return; const send = id => () => { if (!win) create(); else win.webContents.send('act', id); }, key = { tab: 'Cmd+T', open: 'Cmd+O', save: 'Cmd+S', print: 'Cmd+P', close: 'Cmd+W' }, line = { type: 'separator' };
   const make = l => l.map(x => !x ? line : x.items ? { label: String(x.label), submenu: make(x.items) } : { label: String(x.label), click: send(String(x.id)), ...(key[x.id] ? { accelerator: key[x.id] } : {}) }), top = tree.map(m => ({ label: String(m.label), submenu: make(m.items) }));
   const edit = top.find(m => m.label == 'Edit'); if (edit) edit.submenu = [{ label: 'Undo', accelerator: 'Cmd+Z', click: send('undo'), registerAccelerator: false }, line, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }, line, ...edit.submenu];
-  Menu.setApplicationMenu(Menu.buildFromTemplate([{ label: 'Easy PDF', submenu: [{ role: 'about' }, line, { label: 'Settings…', accelerator: 'Cmd+,', click: send('settings') }, line, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, line, { role: 'quit' }] }, ...top, { label: 'View', submenu: [{ label: 'All pages', click: send('view0') }, { label: 'One page', click: send('view1') }, { label: 'Two pages', click: send('view2') }, { label: 'Three pages', click: send('view3') }, line, { role: 'togglefullscreen' }] }, { role: 'windowMenu' }]));
+  Menu.setApplicationMenu(Menu.buildFromTemplate([{ label: 'Easy Print', submenu: [{ role: 'about', label: 'About Easy Print' }, line, { label: 'Settings…', accelerator: 'Cmd+,', click: send('settings') }, line, { role: 'hide', label: 'Hide Easy Print' }, { role: 'hideOthers' }, { role: 'unhide' }, line, { role: 'quit', label: 'Quit Easy Print' }] }, ...top, { label: 'View', submenu: [{ label: 'All pages', click: send('view0') }, { label: 'One page', click: send('view1') }, { label: 'Two pages', click: send('view2') }, { label: 'Three pages', click: send('view3') }, line, { role: 'togglefullscreen' }] }, { role: 'windowMenu' }]));
 });
 on('madeSave', async i => { if (!made[i]) return ''; const r = await dialog.showSaveDialog(win, { defaultPath: path.basename(made[i]) }); if (r.canceled) return ''; await fs.promises.copyFile(made[i], r.filePath); return path.basename(r.filePath); });
 on('madeOpen', async i => made[i] ? { name: path.basename(made[i]), data: await fs.promises.readFile(made[i]) } : null);

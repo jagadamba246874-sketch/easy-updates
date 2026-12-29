@@ -1,65 +1,73 @@
 Unicode true
 !include MUI2.nsh
 !include x64.nsh
-Name "Easy PDF"
-OutFile "dist\Easy PDF Setup.exe"
-InstallDir "$LOCALAPPDATA\Programs\Easy PDF"
+Name "Easy Print"
+OutFile "dist\Easy Print Setup.exe"
+InstallDir "$LOCALAPPDATA\Programs\Easy Print"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
 SetCompressorDictSize 64
 !define MUI_ICON "res\icon.ico"
 !define MUI_UNICON "res\icon.ico"
-!define MUI_FINISHPAGE_RUN "$INSTDIR\Easy PDF.exe"
+!define MUI_FINISHPAGE_RUN "$INSTDIR\Easy Print.exe"
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
-VIProductVersion "0.5.0.0"
-VIAddVersionKey "ProductName" "Easy PDF"
-VIAddVersionKey "FileDescription" "Easy PDF Setup"
-VIAddVersionKey "FileVersion" "0.5.0"
+VIProductVersion "2.0.0.0"
+VIAddVersionKey "ProductName" "Easy Print"
+VIAddVersionKey "FileDescription" "Easy Print Setup"
+VIAddVersionKey "FileVersion" "2.0.0"
 VIAddVersionKey "LegalCopyright" "GNU AGPL 3"
 !define UN "Software\Microsoft\Windows\CurrentVersion\Uninstall\EasyPDF"
 Function .onInit
   ${IfNot} ${RunningX64}
-    MessageBox MB_OK "Easy PDF needs 64-bit Windows."
+    MessageBox MB_OK "Easy Print needs 64-bit Windows."
     Abort
   ${EndIf}
 FunctionEnd
 Section
+  nsExec::Exec 'taskkill /IM "Easy Print.exe" /F'
   nsExec::Exec 'taskkill /IM "Easy PDF.exe" /F'
-  Sleep 600
+  Sleep 800
+  ; the app was called Easy PDF before: take the old copy away, keep its settings
+  SetOutPath "$TEMP"
+  RMDir /r "$LOCALAPPDATA\Programs\Easy PDF"
+  Delete "$SMPROGRAMS\Easy PDF.lnk"
+  Delete "$DESKTOP\Easy PDF.lnk"
+  DeleteRegKey HKCU "Software\Classes\Applications\Easy PDF.exe"
+  DeleteRegValue HKCU "Software\RegisteredApplications" "Easy PDF"
   SetOutPath "$INSTDIR"
-  File /r "dist\Easy PDF-win32-x64\*.*"
+  File /r "dist\Easy Print-win32-x64\*.*"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
-  CreateShortcut "$SMPROGRAMS\Easy PDF.lnk" "$INSTDIR\Easy PDF.exe"
-  CreateShortcut "$DESKTOP\Easy PDF.lnk" "$INSTDIR\Easy PDF.exe"
+  CreateShortcut "$SMPROGRAMS\Easy Print.lnk" "$INSTDIR\Easy Print.exe"
+  CreateShortcut "$DESKTOP\Easy Print.lnk" "$INSTDIR\Easy Print.exe"
   WriteRegStr HKCU "Software\Classes\EasyPDF.File" "" "PDF"
-  WriteRegStr HKCU "Software\Classes\EasyPDF.File\DefaultIcon" "" "$INSTDIR\Easy PDF.exe,0"
-  WriteRegStr HKCU "Software\Classes\EasyPDF.File\shell\open\command" "" '"$INSTDIR\Easy PDF.exe" "%1"'
+  WriteRegStr HKCU "Software\Classes\EasyPDF.File\DefaultIcon" "" "$INSTDIR\Easy Print.exe,0"
+  WriteRegStr HKCU "Software\Classes\EasyPDF.File\shell\open\command" "" '"$INSTDIR\Easy Print.exe" "%1"'
   WriteRegNone HKCU "Software\Classes\.pdf\OpenWithProgids" "EasyPDF.File"
-  WriteRegStr HKCU "Software\Classes\Applications\Easy PDF.exe\shell\open\command" "" '"$INSTDIR\Easy PDF.exe" "%1"'
-  WriteRegStr HKCU "Software\EasyPDF\Capabilities" "ApplicationName" "Easy PDF"
-  WriteRegStr HKCU "Software\EasyPDF\Capabilities" "ApplicationDescription" "Easy PDF"
+  WriteRegStr HKCU "Software\Classes\Applications\Easy Print.exe\shell\open\command" "" '"$INSTDIR\Easy Print.exe" "%1"'
+  WriteRegStr HKCU "Software\EasyPDF\Capabilities" "ApplicationName" "Easy Print"
+  WriteRegStr HKCU "Software\EasyPDF\Capabilities" "ApplicationDescription" "Easy Print"
   WriteRegStr HKCU "Software\EasyPDF\Capabilities\FileAssociations" ".pdf" "EasyPDF.File"
-  WriteRegStr HKCU "Software\RegisteredApplications" "Easy PDF" "Software\EasyPDF\Capabilities"
-  WriteRegStr HKCU "${UN}" "DisplayName" "Easy PDF"
-  WriteRegStr HKCU "${UN}" "DisplayVersion" "0.5.0"
-  WriteRegStr HKCU "${UN}" "DisplayIcon" "$INSTDIR\Easy PDF.exe"
+  WriteRegStr HKCU "Software\RegisteredApplications" "Easy Print" "Software\EasyPDF\Capabilities"
+  WriteRegStr HKCU "${UN}" "DisplayName" "Easy Print"
+  WriteRegStr HKCU "${UN}" "DisplayVersion" "2.0.0"
+  WriteRegStr HKCU "${UN}" "DisplayIcon" "$INSTDIR\Easy Print.exe"
   WriteRegStr HKCU "${UN}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, i 0, i 0)'
 SectionEnd
 Section Uninstall
-  nsExec::Exec 'taskkill /IM "Easy PDF.exe" /F'
+  nsExec::Exec 'taskkill /IM "Easy Print.exe" /F'
   Sleep 600
   RMDir /r "$INSTDIR"
-  Delete "$SMPROGRAMS\Easy PDF.lnk"
-  Delete "$DESKTOP\Easy PDF.lnk"
+  Delete "$SMPROGRAMS\Easy Print.lnk"
+  Delete "$DESKTOP\Easy Print.lnk"
   DeleteRegKey HKCU "Software\Classes\EasyPDF.File"
-  DeleteRegKey HKCU "Software\Classes\Applications\Easy PDF.exe"
+  DeleteRegKey HKCU "Software\Classes\Applications\Easy Print.exe"
   DeleteRegValue HKCU "Software\Classes\.pdf\OpenWithProgids" "EasyPDF.File"
   DeleteRegKey HKCU "Software\EasyPDF"
-  DeleteRegValue HKCU "Software\RegisteredApplications" "Easy PDF"
+  DeleteRegValue HKCU "Software\RegisteredApplications" "Easy Print"
   DeleteRegKey HKCU "${UN}"
 SectionEnd

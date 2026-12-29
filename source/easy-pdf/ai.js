@@ -1,7 +1,7 @@
 'use strict';
 /* Talks to the Claude API. The key stays here, encrypted by Windows or macOS, and is never given to the page. */
 const { net, app } = require('electron');
-const URL_ = process.env.EASY_AI && !app.isPackaged ? process.env.EASY_AI : 'https://api.anthropic.com', MODELS = { fast: 'claude-sonnet-5-6', best: 'claude-opus-5-6' };
+const URL_ = process.env.EASY_AI && !app.isPackaged ? process.env.EASY_AI : 'https://api.anthropic.com', MODELS = { haiku: 'claude-haiku-5-5', sonnet: 'claude-sonnet-5-6', opus: 'claude-opus-5-6' };
 const wait = (ms, s) => new Promise((ok, no) => { const t = setTimeout(ok, ms); s.addEventListener('abort', () => { clearTimeout(t); no(new Error('stop')); }, { once: true }); });
 class Ai {
   constructor(box) { this.box = box; this.k = null; this.job = null; }
@@ -19,7 +19,7 @@ class Ai {
     if (!this.key) return { error: 'key' }; this.stop(); const job = this.job = new AbortController; const s = job.signal;
     try {
       for (let n = 0; ; n++) {
-        const r = await net.fetch(URL_ + '/v1/messages', { method: 'POST', headers: this.head(this.key), credentials: 'omit', signal: s, body: JSON.stringify({ model: MODELS[model] || MODELS.fast, max_tokens: 16000, stream: true, ...body }) });
+        const r = await net.fetch(URL_ + '/v1/messages', { method: 'POST', headers: this.head(this.key), credentials: 'omit', signal: s, body: JSON.stringify({ model: MODELS[model] || MODELS.haiku, max_tokens: 16000, stream: true, ...body }) });
         if (r.ok) { const a = await this.read(r, say, s); if (a.error == 'busy' && n < 2 && !a.some) { await wait(2500 * (n + 1), s); continue; } return a; }
         if ([429, 500, 502, 503, 529].includes(r.status) && n < 2) { await wait(Math.min(20000, (+r.headers.get('retry-after') || 2.5 * (n + 1)) * 1000), s); continue; }
         let t = ''; try { t = (await r.json()).error.message || ''; } catch { /* no details */ } console.error('claude', r.status, t.slice(0, 300));

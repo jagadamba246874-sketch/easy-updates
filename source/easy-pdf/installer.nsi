@@ -15,10 +15,10 @@ SetCompressorDictSize 64
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
-VIProductVersion "0.4.0.0"
+VIProductVersion "0.4.1.0"
 VIAddVersionKey "ProductName" "Easy PDF"
 VIAddVersionKey "FileDescription" "Easy PDF Setup"
-VIAddVersionKey "FileVersion" "0.4.0"
+VIAddVersionKey "FileVersion" "0.4.1"
 VIAddVersionKey "LegalCopyright" "GNU AGPL 3"
 !define UN "Software\Microsoft\Windows\CurrentVersion\Uninstall\EasyPDF"
 Function .onInit
@@ -45,7 +45,7 @@ Section
   WriteRegStr HKCU "Software\EasyPDF\Capabilities\FileAssociations" ".pdf" "EasyPDF.File"
   WriteRegStr HKCU "Software\RegisteredApplications" "Easy PDF" "Software\EasyPDF\Capabilities"
   WriteRegStr HKCU "${UN}" "DisplayName" "Easy PDF"
-  WriteRegStr HKCU "${UN}" "DisplayVersion" "0.4.0"
+  WriteRegStr HKCU "${UN}" "DisplayVersion" "0.4.1"
   WriteRegStr HKCU "${UN}" "DisplayIcon" "$INSTDIR\Easy PDF.exe"
   WriteRegStr HKCU "${UN}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, i 0, i 0)'

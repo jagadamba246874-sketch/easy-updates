@@ -143,7 +143,7 @@ const CTL = function (acts) {
 on('toolCtl', async acts => { if (!tv) return null; return tv.webContents.executeJavaScript(`(${CTL})(${JSON.stringify(acts || null)})`); });
 on('toolPic', async () => { if (!tv) return null; const p = await tv.webContents.capturePage(); return p.resize({ width: Math.min(1100, p.getSize().width) }).toJPEG(80); });
 on('ai', async (what, a) => {
-  if (what == 'info') return { key: ai.has, model: set.model || 'fast' }; if (what == 'key') return ai.set(a); if (what == 'model') { set.model = a == 'best' ? 'best' : 'fast'; write('settings.json', JSON.stringify(set)); return true; }
+  if (what == 'info') return { key: ai.has, model: ['sonnet', 'opus'].includes(set.model) ? set.model : 'haiku' }; if (what == 'key') return ai.set(a); if (what == 'model') { set.model = ['sonnet', 'opus'].includes(a) ? a : 'haiku'; write('settings.json', JSON.stringify(set)); return true; }
   if (what == 'stop') return ai.stop(); if (what == 'ask') return ai.ask(a, set.model, t => win && win.webContents.send('said', t));
 });
 on('madeSave', async i => { if (!made[i]) return ''; const r = await dialog.showSaveDialog(win, { defaultPath: path.basename(made[i]) }); if (r.canceled) return ''; await fs.promises.copyFile(made[i], r.filePath); return path.basename(r.filePath); });

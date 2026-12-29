@@ -1,6 +1,6 @@
 {
  "name": "easy-pdf",
- "version": "0.4.1",
+ "version": "0.5.0",
  "description": "Print and arrange PDFs",
  "main": "boot.js",
  "scripts": {

@@ -61,7 +61,8 @@ public class MainActivity extends Activity {
                 if (p.startsWith("/page/")) {
                     Doc d = doc; int i = Integer.parseInt(u.getLastPathSegment());
                     if (d != null && i < d.count()) return new WebResourceResponse("image/jpeg", null, new ByteArrayInputStream(d.thumb(i, 760)));
-                } else if (p.equals("/index.html")) return new WebResourceResponse("text/html", "utf-8", getAssets().open("index.html"));
+                } else if (p.startsWith("/recent/")) return new WebResourceResponse("image/jpeg", null, new ByteArrayInputStream(Recents.pic(this, u.getLastPathSegment())));
+                else if (p.equals("/index.html")) return new WebResourceResponse("text/html", "utf-8", getAssets().open("index.html"));
             }
         } catch (Exception ignored) { } catch (OutOfMemoryError ignored) { }
         return new WebResourceResponse("text/plain", "utf-8", 404, "Not found", new HashMap<String, String>(), new ByteArrayInputStream(new byte[0]));
@@ -87,7 +88,8 @@ public class MainActivity extends Activity {
         if (!us.isEmpty()) open(us);
     }
 
-    private void open(final List<Uri> us) {
+    private void open(List<Uri> us) { open(us, null); }
+    private void open(final List<Uri> us, final String recent) {
         if (busy) { call("problem", JSONObject.quote("Still printing")); return; }
         keep = null; trying = false; vault.lock(); call("opening", null);
         new Thread("open") { @Override public void run() {
@@ -95,7 +97,7 @@ public class MainActivity extends Activity {
                 synchronized (MainActivity.class) {
                     if (half != null) half.discard();
                     half = null; files = new ArrayList<File>(); at = 0;
-                    half = Doc.copyOf(MainActivity.this, us, files);
+                    half = recent != null ? Recents.open(MainActivity.this, recent, files) : Doc.copyOf(MainActivity.this, us, files);
                 }
                 build(false, -1);
             } catch (Throwable e) { failed(e); tell("problem", JSONObject.quote(e instanceof IOException && e.getMessage() != null ? e.getMessage() : "Can't open this file")); }
@@ -132,7 +134,7 @@ public class MainActivity extends Activity {
     private static int swap(List<String> passwords) throws IOException {
         File f = files.get(at), out = new File(f.getParentFile(), at + "-open.bin");
         int hit = passwords.isEmpty() ? -1 : PdfUnlock.first(f, out, passwords);
-        if (hit >= 0) { f.delete(); files.set(at, out); }
+        if (hit >= 0) { half.unlocked(out, f); files.set(at, out); }
         return hit;
     }
 
@@ -144,7 +146,7 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onActivityResult(int code, int result, Intent i) {
-        if (code != PICK || result != RESULT_OK || i == null) return;
+        if (code != PICK) return; if (result != RESULT_OK || i == null) return;
         List<Uri> us = new ArrayList<Uri>();
         if (i.getClipData() != null) for (int k = 0; k < i.getClipData().getItemCount(); k++) us.add(i.getClipData().getItemAt(k).getUri());
         else if (i.getData() != null) us.add(i.getData());
@@ -153,7 +155,8 @@ public class MainActivity extends Activity {
 
     // ---- printing
 
-    private void job(final Printer.Source src, final Printer.Options o) {
+    private void job(final Doc d, final Printer.Options o, final boolean keep) {
+        final Printer.Source src = Printer.of(d);
         synchronized (MainActivity.class) { if (busy) return; busy = true; cancel = false; }
         ui.post(new Runnable() { public void run() { getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); } });
         final Context app = getApplicationContext();
@@ -166,13 +169,15 @@ public class MainActivity extends Activity {
                     public void step(String s, int done, int total) { report(s, done, total, null); }
                     public boolean cancelled() { return cancel; }
                 });
+                if (!cancel && keep) Recents.add(app, d, o);
             } catch (OutOfMemoryError e) { error = "Not enough memory"; }
             catch (Throwable e) { error = e instanceof IOException && e.getMessage() != null ? e.getMessage() : "Couldn't print"; }
-            finally { busy = false; if (lock.isHeld()) lock.release(); }
+            finally { if (!keep) d.discard(); busy = false; if (lock.isHeld()) lock.release(); }
             report(error != null ? "error" : cancel ? "stopped" : "done", 0, 0, error);
             ui.post(new Runnable() { public void run() { MainActivity a = live; if (a != null) a.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); } });
         } }.start();
     }
+    static void printed() { tell("recents", null); }
     private static void report(String s, int done, int total, String msg) {
         try { lastJob = new JSONObject().put("state", s).put("done", done).put("total", total).put("message", msg == null ? "" : msg); tell("job", lastJob); }
         catch (JSONException ignored) { }
@@ -279,21 +284,25 @@ public class MainActivity extends Activity {
                 if (o.pages.length == 0) return;
                 o.name = d.name; o.copies = Math.max(1, Math.min(99, j.getInt("copies")));
                 o.duplex = j.getBoolean("duplex"); o.longEdge = j.getBoolean("longEdge");
-                o.margin = j.getString("margin"); o.orient = j.getString("orient"); JSONArray g = j.getJSONArray("mm"); for (int i = 0; i < 4; i++) o.mm[i] = Math.max(5, Math.min(60, g.getInt(i))); o.text = j.getBoolean("text"); o.economy = j.getBoolean("economy"); o.paper = j.getString("paper");
-                job(Printer.of(d), o);
+                o.margin = j.getString("margin"); o.orient = j.getString("orient"); JSONArray g = j.getJSONArray("mm"); for (int i = 0; i < 4; i++) o.mm[i] = Math.max(5, Math.min(60, g.getInt(i))); o.quality = j.optString("q", "auto"); o.fine = j.optInt("dpi", 600) == 1200; o.economy = j.getBoolean("economy"); o.paper = j.getString("paper");
+                // Book turns like a page, Upwards like a notepad. A wide page lies sideways on the sheet, so its long edge is its top.
+                boolean wide = "auto".equals(o.orient) ? d.width(o.pages[0]) > d.height(o.pages[0]) : "wide".equals(o.orient);
+                if (wide) o.longEdge = !o.longEdge;
+                job(d, o, true);
             } catch (JSONException e) { call("problem", JSONObject.quote("Couldn't print")); }
         }
-        @JavascriptInterface public void test(boolean both) {
-            Printer.Options o = new Printer.Options(); o.name = "Easy Print test"; o.margin = "page"; o.duplex = both; o.text = false;
-            o.pages = both ? new int[]{0, 1} : new int[]{0}; job(Printer.testPage(), o);
+        @JavascriptInterface public void test() {
+            try {
+                Doc d = new Doc("1200 dpi test"); d.dir = Doc.freshDir(MainActivity.this, "system"); File f = new File(d.dir, "test.pdf"); Doc.copy(getAssets().open("test.pdf"), f); d.add(f);
+                Printer.Options o = new Printer.Options(); o.name = d.name; o.margin = "page"; o.fine = true; o.pages = new int[]{0, 1}; job(d, o, false);
+            } catch (IOException e) { call("problem", JSONObject.quote("Couldn't print")); }
         }
+        @JavascriptInterface public String recents() { return new JSONArray(Recents.all(getFilesDir())).toString(); }
+        @JavascriptInterface public String used() { long n = Recents.used(getFilesDir(), getCacheDir()); return n < 1048576 ? Math.max(1, n / 1024) + " KB" : n / 1048576 + " MB"; }
+        @JavascriptInterface public void again(final String id) { ui.post(new Runnable() { public void run() { open(null, id); } }); }
+        @JavascriptInterface public void forget(String id) { Recents.remove(getFilesDir(), id); }
+        @JavascriptInterface public void clearRecents() { Recents.clear(getFilesDir()); synchronized (MainActivity.class) { if (!busy && doc == null && half == null && !updating && Printer.ACTIVE.get() == 0) Recents.clearWork(getCacheDir()); } }
         @JavascriptInterface public void cancel() { cancel = true; }
-        @JavascriptInterface public void openPrintSettings() {
-            ui.post(new Runnable() { public void run() {
-                try { startActivity(new Intent("android.settings.ACTION_PRINT_SETTINGS")); }
-                catch (RuntimeException e) { call("problem", JSONObject.quote("Print settings not found")); }
-            } });
-        }
         @JavascriptInterface public void openWifi() {
             ui.post(new Runnable() { public void run() { try { startActivity(new Intent("android.settings.WIFI_SETTINGS")); } catch (RuntimeException ignored) { } } });
         }

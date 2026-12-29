@@ -24,6 +24,11 @@ final class Doc implements Closeable {
 
     Doc(String name) { this.name = name; }
 
+    private final List<File> parts = new ArrayList<File>(); private final Map<File, File> locks = new HashMap<File, File>();   // unlocked copy -> the locked file it came from
+    void unlocked(File open, File locked) { locks.put(open, locked); }
+    boolean sealed() { return !locks.isEmpty(); }
+    List<File> originals() { List<File> l = new ArrayList<File>(); for (File f : parts) l.add(locks.containsKey(f) ? locks.get(f) : f); return l; }
+
     int count() { return pages.size(); }
     float width(int i) { return pages.get(i).w; }
     float height(int i) { return pages.get(i).h; }
@@ -44,6 +49,7 @@ final class Doc implements Closeable {
                 Page p = new Page(); p.file = f; p.pdf = true; p.index = i; p.w = pp.getWidth(); p.h = pp.getHeight();
                 pp.close(); pages.add(p);
             }
+            parts.add(f);
             return;
         }
         BitmapFactory.Options o = new BitmapFactory.Options(); o.inJustDecodeBounds = true;
@@ -55,7 +61,7 @@ final class Doc implements Closeable {
             p.turn = e == 6 ? 90 : e == 3 ? 180 : e == 8 ? 270 : 0;
         } catch (IOException ignored) { }
         if (p.turn % 180 != 0) { float t = p.w; p.w = p.h; p.h = t; }
-        pages.add(p);
+        pages.add(p); parts.add(f);
     }
 
     private void openPdf(File f) throws IOException {

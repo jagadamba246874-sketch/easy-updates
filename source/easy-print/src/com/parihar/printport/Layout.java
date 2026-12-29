@@ -4,21 +4,23 @@ package com.parihar.printport;
 final class Layout {
     /** Unprintable strip before the first dot, in points (from the open-source driver). */
     static final double ORIGIN_X = 8, ORIGIN_Y = 16, END_X = 8, END_Y = 8;
-    static final double DOTS = 600 / 72.0;
+    final double DOTS; final boolean fine;
 
     final String name; final double w, h; final int lineBytes, lines;
 
-    private Layout(String name, double w, double h) {
+    private Layout(String name, double w, double h, boolean fine) {
+        this.fine = fine; DOTS = (fine ? 1200 : 600) / 72.0;
         this.name = name; this.w = w; this.h = h;
         lineBytes = ((int) Math.floor((w - ORIGIN_X - END_X) * DOTS) + 7) / 8;
         lines = (int) Math.floor((h - ORIGIN_Y - END_Y) * DOTS);
     }
 
-    static Layout of(String n) {
-        if ("LETTER".equals(n)) return new Layout(n, 612, 792);
-        if ("LEGAL".equals(n)) return new Layout(n, 612, 1008);
-        if ("A5".equals(n)) return new Layout(n, 420, 595);
-        return new Layout("A4", 595, 842);
+    static Layout of(String n) { return of(n, false); }
+    static Layout of(String n, boolean f) {
+        if ("LETTER".equals(n)) return new Layout(n, 612, 792, f);
+        if ("LEGAL".equals(n)) return new Layout(n, 612, 1008, f);
+        if ("A5".equals(n)) return new Layout(n, 420, 595, f);
+        return new Layout("A4", 595, 842, f);
     }
 
     static final double SIDE = 12, END = 17;   // smallest margins the printer can hold, in points
@@ -55,41 +57,43 @@ final class Layout {
                             m[3] * DOTS, m[4] * DOTS, (m[5] - ORIGIN_Y) * DOTS};
     }
 
-    // 8x8 screen with two round dots at 45 degrees: about 106 lines per inch, steady on a laser
-    private static final int[] SCREEN = new int[64];
-    static {
-        final double[] v = new double[64];
-        Integer[] order = new Integer[64];
-        for (int i = 0; i < 64; i++) {
-            double x = (i & 7) + .5, y = (i >> 3) + .5;
-            v[i] = Math.cos(2 * Math.PI * (x + y) / 8) + Math.cos(2 * Math.PI * (x - y) / 8) + i * 1e-6;
-            order[i] = i;
-        }
-        java.util.Arrays.sort(order, new java.util.Comparator<Integer>() {
-            public int compare(Integer a, Integer b) { return Double.compare(v[b], v[a]); }
-        });
-        for (int k = 0; k < 64; k++) SCREEN[order[k]] = (int) ((k + .5) * 256 / 64);
+    // two round dots at 45 degrees per tile: 106 lines per inch; at 1200 dpi each dot is rounder; photos then repeat every line once, so a page fits the printer's 8 MB
+    static int[] screen(final int n) {
+        final double[] v = new double[n * n]; Integer[] order = new Integer[n * n]; int[] s = new int[n * n];
+        for (int i = 0; i < n * n; i++) { double x = i % n + .5, y = i / n + .5; v[i] = Math.rint((Math.cos(2 * Math.PI * (x + y) / n) + Math.cos(2 * Math.PI * (x - y) / n)) * 1e6) / 1e6 + turn(x, y, n, 0); order[i] = i; }
+        java.util.Arrays.sort(order, new java.util.Comparator<Integer>() { public int compare(Integer a, Integer b) { return Double.compare(v[b], v[a]); } });
+        for (int k = 0; k < n * n; k++) s[order[k]] = (int) ((k + .5) * 256 / (n * n)); return s;
     }
-    private static final int[] PHOTO = new int[256], TEXT = new int[256];
-    static {
-        for (int i = 0; i < 256; i++) {
-            double ink = 1 - i / 255.0;
-            PHOTO[i] = (int) Math.round(255 * Math.pow(ink, 1.35));      // toner spreads, so lay down less
-            double t = (ink - .04) / .84;                                  // text: darker, crisper edges
-            TEXT[i] = (int) Math.round(255 * Math.max(0, Math.min(1, t)));
+    /** Both dots of a tile grow the same way round, so neighbours never reach for each other. */
+    private static double turn(double x, double y, int n, double z) {
+        boolean ink = Math.cos(2 * Math.PI * (x + y) / n) + Math.cos(2 * Math.PI * (x - y) / n) > 0; double h = n / 2.0, best = 1e9, a = 0, b = 0; int dot = 0;
+        for (int k = 0; k < 2; k++) { double cx = ink ? k * h : h - k * h, cy = k * h, dx = ((x - cx + h) % n + n) % n - h, dy = ((y - cy + h) % n + n) % n - h, d = dx * dx + dy * dy; if (d < best) { best = d; a = dx; b = dy; dot = k; } }
+        return ((b + h) * n + a + h) * 1e-7 + dot * 1e-9;
+    }
+    private static final int[] SCREEN = screen(8), FINE = screen(16), PHOTO = tone(1.35), PHOTO_FINE = tone(1.35), TEXT = new int[256];
+    /** Toner spreads, so greys are laid down lighter; nearly black stays solid. */
+    private static int[] tone(double k) { int[] t = new int[256]; for (int i = 0; i < 256; i++) { double ink = 1 - i / 255.0; t[i] = ink > .95 ? 255 : (int) Math.round(255 * Math.pow(ink, k)); } return t; }
+    static { for (int i = 0; i < 256; i++) TEXT[i] = (int) Math.round(255 * Math.max(0, Math.min(1, (1 - i / 255.0 - .04) / .84))); }
+
+    static int grey(int p) { return (((p >> 16) & 255) * 77 + ((p >> 8) & 255) * 151 + (p & 255) * 28) >> 8; }
+
+    /** One row of ARGB pixels to bits, 1 = black. */
+    void toBits(int[] px, int offset, int width, int row, boolean text, byte[] out) {
+        int n = fine ? 16 : 8, base = row % n * n, c = 0; int[] tone = text ? TEXT : fine ? PHOTO_FINE : PHOTO, s = fine ? FINE : SCREEN;
+        java.util.Arrays.fill(out, (byte) 0);
+        for (int x = 0; x < width; x++) {
+            int p = px[offset + x], t = s[base + c]; if (++c == n) c = 0;
+            if ((p & 0xFFFFFF) != 0xFFFFFF && tone[grey(p)] > t) out[x >> 3] |= (byte) (0x80 >> (x & 7));
         }
     }
 
-    /** One row of ARGB pixels to bits, 1 = black. */
-    static void toBits(int[] px, int offset, int width, int row, boolean text, byte[] out) {
-        int[] tone = text ? TEXT : PHOTO;
-        int base = (row & 7) << 3;
-        java.util.Arrays.fill(out, (byte) 0);
-        for (int x = 0; x < width; x++) {
-            int p = px[offset + x];
-            if ((p & 0xFFFFFF) == 0xFFFFFF) continue;
-            int g = (((p >> 16) & 255) * 77 + ((p >> 8) & 255) * 151 + (p & 255) * 28) >> 8;
-            if (tone[g] > SCREEN[base | (x & 7)]) out[x >> 3] |= (byte) (0x80 >> (x & 7));
+    /** True when a fair part of a small picture of the page has the smooth greys of a photo. */
+    static boolean photo(int[] px, int w, int h) {
+        final int B = 12; int pics = 0, all = 0;
+        for (int by = 0; by + B <= h; by += B) for (int bx = 0; bx + B <= w; bx += B) {
+            int mid = 0, bins = 0; for (int y = 0; y < B; y++) for (int x = 0; x < B; x++) { int g = grey(px[(by + y) * w + bx + x]); if (g > 25 && g < 230) { mid++; bins |= 1 << (g >> 3); } }
+            all++; if (mid > B * B * .6 && Integer.bitCount(bins) >= 3) pics++;
         }
+        return all > 0 && pics > all * .05;
     }
 }

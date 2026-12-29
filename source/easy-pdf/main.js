@@ -3,7 +3,7 @@ const { app, BrowserWindow, ipcMain, dialog, protocol, net: enet, safeStorage, s
 const path = require('path'), fs = require('fs'), os = require('os'), net = require('net'), { execFile } = require('child_process'), { pathToFileURL } = require('url');
 const Up = require('./update'), VER = global.easyVersion || app.getVersion(); let fresh = '';
 const Ai = require('./ai'); let ai;
-const Vault = require('./vault'), WIN = process.platform === 'win32', MAC = process.platform === 'darwin';
+const Vault = require('./vault'), WIN = process.platform === 'win32', MAC = process.platform === 'darwin' || !app.isPackaged && !!process.env.EASY_MAC;
 let win, vault, ready = false, queue = [];
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, codeCache: true, stream: true } }]);
 app.commandLine.appendSwitch('disable-component-update'); app.commandLine.appendSwitch('disable-background-networking');
@@ -17,10 +17,13 @@ let set = { host: '', port: 9100, recent: [], opt: null, bar: null };
 
 // ---- files
 const KIND = /\.(pdf|jpe?g|png|webp|bmp|heic|heif|xlsx|xlsm|xls|csv|ods|docx?|odt|rtf|pptx?|odp|txt)$/i;
+const rid = p => require('crypto').createHash('sha1').update(p).digest('hex'), pic = id => path.join(app.getPath('userData'), 'recents', id + '.jpg');
+/* Recents, newest first, without files that are gone */
+function recents() { set.recent = set.recent.filter(p => { if (fs.existsSync(p)) return true; fs.rm(pic(rid(p)), { force: true }, () => { }); return false; }); return set.recent.map(p => { const id = rid(p); let t = ''; try { t = 'data:image/jpeg;base64,' + fs.readFileSync(pic(id)).toString('base64'); } catch { /* none yet */ } return { id, name: path.basename(p), when: (set.when || {})[id] || 0, thumb: t }; }); }
 async function load(paths) {
   const out = [];
   for (const p of paths.filter(p => KIND.test(p))) {
-    try { const st = await fs.promises.stat(p); if (!st.isFile() || st.size > 1.5e9) continue; out.push({ name: path.basename(p), data: await fs.promises.readFile(p) }); set.recent = [p, ...set.recent.filter(x => x !== p)].slice(0, 6); } catch { /* gone */ }
+    try { const st = await fs.promises.stat(p); if (!st.isFile() || st.size > 1.5e9) continue; out.push({ id: rid(p), name: path.basename(p), data: await fs.promises.readFile(p) }); set.recent = [p, ...set.recent.filter(x => x !== p)].slice(0, 24); set.when = { ...set.when, [rid(p)]: Date.now() }; } catch { /* gone */ }
   }
   if (out.length) write('settings.json', JSON.stringify(set));
   return out;
@@ -33,12 +36,12 @@ app.on('second-instance', (e, argv, cwd) => push(argv.slice(1).filter(x => !x.st
 // ---- window
 function create() {
   win = new BrowserWindow({ width: 1280, height: 820, minWidth: 980, minHeight: 640, show: false, backgroundColor: '#f4f5f7', title: 'Easy PDF', titleBarStyle: 'hidden',
-    ...(MAC ? { trafficLightPosition: { x: 18, y: 21 } } : { titleBarOverlay: { color: '#ebedf1', symbolColor: '#5b5e66', height: 55 } }),
+    ...(MAC ? { trafficLightPosition: { x: 16, y: 15 } } : { titleBarOverlay: { color: '#dcdfe6', symbolColor: '#5b5e66', height: 43 } }),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false } });
   win.loadURL('app://ui/index.html'); win.once('ready-to-show', () => win.show());
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' })); win.webContents.on('will-navigate', e => e.preventDefault());
   win.webContents.session.setPermissionRequestHandler((w, p, cb) => cb(false));
-  win.on('blur', () => { }); win.on('closed', () => { ready = false; win = null; });
+  let asked = 0; win.on('close', e => { if (sure || !unsaved || !ready || Date.now() - asked < 1500 && win.webContents.isCrashed()) return; e.preventDefault(); asked = Date.now(); win.show(); win.webContents.send('closing'); }); win.on('blur', () => { }); win.on('closed', () => { ready = false; win = null; sure = false; unsaved = 0; });
 }
 app.whenReady().then(() => {
   nativeTheme.themeSource = 'light'; Object.assign(set, readJson('settings.json', {}));
@@ -53,11 +56,22 @@ app.whenReady().then(() => {
 app.on('window-all-closed', () => { if (!MAC) app.quit(); }); app.on('activate', () => { if (!win) create(); });
 
 const on = (n, f) => ipcMain.handle(n, (e, ...a) => { if (!win || e.senderFrame !== win.webContents.mainFrame) throw new Error('no'); return f(...a); });
-on('start', async () => { ready = true; Up.started(); if (!look.t) { setTimeout(() => look().catch(() => { }), 4000); look.t = setInterval(() => look().catch(() => { }), 36e5 * 4); } const q = queue.splice(0); if (q.length) setTimeout(() => push(q), 0); return { mac: MAC, version: VER, fresh, host: set.host, port: set.port, opt: set.opt, bar: set.bar, recent: set.recent.map(p => path.basename(p)), saved: vault.size, code: vault.hasCode }; });
+on('start', async () => { ready = true; Up.started(); if (!look.t) { setTimeout(() => look().catch(() => { }), 4000); look.t = setInterval(() => look().catch(() => { }), 36e5 * 4); } const q = queue.splice(0); if (q.length) setTimeout(() => push(q), 0); return { mac: MAC, version: VER, fresh, host: set.host, port: set.port, opt: set.opt, bar: set.bar, recent: recents(), saved: vault.size, code: vault.hasCode }; });
 on('pick', async o => { const r = await dialog.showOpenDialog(win, { properties: ['openFile', 'multiSelections'], filters: o == 'photo' ? [{ name: 'Photos', extensions: ['jpg', 'jpeg', 'png', 'webp', 'bmp'] }] : [{ name: 'All files', extensions: ['pdf', 'jpg', 'jpeg', 'png', 'webp', 'bmp', 'heic', 'heif', 'xlsx', 'xlsm', 'xls', 'csv', 'ods', 'docx', 'doc', 'odt', 'rtf', 'pptx', 'ppt', 'odp', 'txt'] }] }); return r.canceled ? [] : load(r.filePaths); });
 const look = async () => { fresh = await Up.check(VER) || ''; if (fresh && win) win.webContents.send('fresh', fresh); return fresh; };
 on('update', look); on('restart', () => { app.relaunch(); app.quit(); });
-on('recent', i => set.recent[i] ? load([set.recent[i]]) : []);
+on('recent', id => { const p = set.recent.find(p => rid(p) === id); return p ? load([p]) : []; });
+on('thumb', (id, b) => { if (!/^[0-9a-f]{40}$/.test(id) || b.length > 4e5) return; fs.mkdirSync(path.dirname(pic(id)), { recursive: true }); fs.writeFileSync(pic(id), Buffer.from(b), { mode: 0o600 }); });
+on('recentDo', async (id, what, name) => {
+  if (what === 'clear') { set.recent = []; set.when = {}; fs.rmSync(path.dirname(pic('x')), { recursive: true, force: true }); app.clearRecentDocuments(); return void write('settings.json', JSON.stringify(set)); }
+  const p = set.recent.find(p => rid(p) === id); if (!p) return 'File not found'; const keep = () => write('settings.json', JSON.stringify(set));
+  if (what === 'show') return void shell.showItemInFolder(p); if (what === 'forget') { set.recent = set.recent.filter(x => x !== p); fs.rmSync(pic(id), { force: true }); return void keep(); } if (what !== 'name') return;
+  const n = String(name).replace(/[\\/:*?"<>|\x00-\x1f]/g, ' ').trim().replace(/[. ]+$/, ''); if (!n) return 'Choose another name'; const q = path.join(path.dirname(p), n + path.extname(p)); if (q === p) return; if (fs.existsSync(q) && q.toLowerCase() !== p.toLowerCase()) return 'That name is already used';
+  try { await fs.promises.rename(p, q); } catch { return 'Couldn’t rename. Close the file in other apps'; } set.recent = set.recent.map(x => x === p ? q : x); set.when = { ...set.when, [rid(q)]: (set.when || {})[id] }; try { fs.renameSync(pic(id), pic(rid(q))); } catch { /* none */ } keep();
+});
+let unsaved = 0, sure = false; on('dirty', n => { unsaved = n | 0; }); on('closeNow', () => { sure = true; win.close(); });
+/* the system's own window for this printer */
+on('prefs', async name => { if (!(await win.webContents.getPrintersAsync()).some(p => p.name === name)) return 'Printer not found'; if (WIN) { execFile('rundll32.exe', ['printui.dll,PrintUIEntry', '/e', '/n', name], { windowsHide: false }, () => { }); return ''; } if (process.platform === 'darwin') { await shell.openExternal('x-apple.systempreferences:com.apple.Print-Scan-Settings.extension').catch(() => shell.openExternal('x-apple.systempreferences:com.apple.preference.printfax')); return ''; } return 'Not available here'; });
 on('save', async (name, data) => { const r = await dialog.showSaveDialog(win, { defaultPath: name }); if (r.canceled) return ''; await fs.promises.writeFile(r.filePath, Buffer.from(data)); return path.basename(r.filePath); });
 let folder = null;
 on('folder', async () => { const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'] }); folder = r.canceled ? null : r.filePaths[0]; return !!folder; });
@@ -129,7 +143,7 @@ on('toolOpen', async (id, docs, b) => {
   const v = tv = new WebContentsView({ webPreferences: { session: toolSession(), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false } }); v.setBackgroundColor('#f4f5f7'); v.setVisible(false); win.contentView.addChildView(v); v.setBounds(box(b));
   const w = v.webContents; w.setWindowOpenHandler(() => ({ action: 'deny' })); w.on('will-navigate', e => { const u = new URL(e.url); if (u.protocol != 'app:' || u.host != 'tools' || !u.pathname.endsWith('/' + id + '.html')) { e.preventDefault(); if (win) win.webContents.send('toolLeft'); } });
   w.on('dom-ready', () => w.insertCSS(SKIN()).catch(() => { })); w.on('will-prevent-unload', e => e.preventDefault()); await w.loadURL('app://tools/' + id + '.html'); if (tv != v) return false;
-  await w.executeJavaScript(`(${HOOK()})(${JSON.stringify(given.map(d => d.name))})`); if (tv == v) { v.setVisible(true); w.focus(); } return true;
+  await w.executeJavaScript(`(${HOOK()})(${JSON.stringify(given.map(d => d.name))})`); await w.executeJavaScript(fs.readFileSync(path.join(__dirname, 'ui/tip.js'), 'utf8')).catch(() => { }); if (tv == v) { v.setVisible(true); w.focus(); } return true;
 });
 on('toolBox', b => tv && tv.setBounds(box(b))); on('toolShow', s => tv && tv.setVisible(!!s)); on('toolClose', dropTool);
 /* the open tool's own controls, for Claude to read and use */
@@ -145,6 +159,13 @@ on('toolPic', async () => { if (!tv) return null; const p = await tv.webContents
 on('ai', async (what, a) => {
   if (what == 'info') return { key: ai.has, model: ['sonnet', 'opus'].includes(set.model) ? set.model : 'haiku' }; if (what == 'key') return ai.set(a); if (what == 'model') { set.model = ['sonnet', 'opus'].includes(a) ? a : 'haiku'; write('settings.json', JSON.stringify(set)); return true; }
   if (what == 'stop') return ai.stop(); if (what == 'ask') return ai.ask(a, set.model, t => win && win.webContents.send('said', t));
+});
+/* Mac: the same menus at the top of the screen */
+on('menus', tree => {
+  if (!MAC) return; const send = id => () => { if (!win) create(); else win.webContents.send('act', id); }, key = { tab: 'Cmd+T', open: 'Cmd+O', save: 'Cmd+S', print: 'Cmd+P', close: 'Cmd+W' }, line = { type: 'separator' };
+  const make = l => l.map(x => !x ? line : x.items ? { label: String(x.label), submenu: make(x.items) } : { label: String(x.label), click: send(String(x.id)), ...(key[x.id] ? { accelerator: key[x.id] } : {}) }), top = tree.map(m => ({ label: String(m.label), submenu: make(m.items) }));
+  const edit = top.find(m => m.label == 'Edit'); if (edit) edit.submenu = [{ label: 'Undo', accelerator: 'Cmd+Z', click: send('undo'), registerAccelerator: false }, line, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }, line, ...edit.submenu];
+  Menu.setApplicationMenu(Menu.buildFromTemplate([{ label: 'Easy PDF', submenu: [{ role: 'about' }, line, { label: 'Settings…', accelerator: 'Cmd+,', click: send('settings') }, line, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, line, { role: 'quit' }] }, ...top, { label: 'View', submenu: [{ label: 'All pages', click: send('view0') }, { label: 'One page', click: send('view1') }, { label: 'Two pages', click: send('view2') }, { label: 'Three pages', click: send('view3') }, line, { role: 'togglefullscreen' }] }, { role: 'windowMenu' }]));
 });
 on('madeSave', async i => { if (!made[i]) return ''; const r = await dialog.showSaveDialog(win, { defaultPath: path.basename(made[i]) }); if (r.canceled) return ''; await fs.promises.copyFile(made[i], r.filePath); return path.basename(r.filePath); });
 on('madeOpen', async i => made[i] ? { name: path.basename(made[i]), data: await fs.promises.readFile(made[i]) } : null);

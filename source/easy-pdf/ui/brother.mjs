@@ -1,11 +1,11 @@
 /* Prints to Brother host-based lasers. Wire format and line encoder ported from brlaser,
  * Copyright 2013 Peter De Wachter (https://github.com/pdewacht/brlaser), GNU GPL 2 or later. */
-const MAX = 16350, BAND = 64, DOTS = 600 / 72;
+const MAX = 16350, BAND = 64, DOTS = 600 / 72, dots = f => f ? DOTS * 2 : DOTS;
 export const ORIGIN = [8, 16];
-export function area(w, h) { return { bytes: (Math.floor((w - 16) * DOTS) + 7) >> 3, lines: Math.floor((h - 24) * DOTS) }; }
+export function area(w, h, f) { return { bytes: (Math.floor((w - 16) * dots(f)) + 7) >> 3, lines: Math.floor((h - 24) * dots(f)) }; }
 const ascii = s => Uint8Array.from(s, c => c.charCodeAt(0) & 255), clean = s => (s.replace(/[^\x20-\x7e]|["\\]/g, ' ').slice(0, 70)) || 'Easy PDF';
-export function begin(name, paper, duplex) {
-  return ascii('\0'.repeat(128) + '\x1b%-12345X@PJL\n@PJL JOB NAME="' + clean(name) + '"\n\x1b%-12345X@PJL\n@PJL SET RAS1200MODE = FALSE\n@PJL SET RESOLUTION = 600\n@PJL SET ECONOMODE = OFF\n@PJL SET SOURCETRAY = AUTO\n@PJL SET MEDIATYPE = PLAIN\n@PJL SET PAPER = ' + paper + '\n@PJL SET PAGEPROTECT = AUTO\n@PJL SET ORIENTATION = PORTRAIT\n@PJL ENTER LANGUAGE = PCL\n\x1bE\x1b&l1X' + (duplex ? '\x1b&l2S' : ''));
+export function begin(name, paper, duplex, fine) {
+  return ascii('\0'.repeat(128) + '\x1b%-12345X@PJL\n@PJL JOB NAME="' + clean(name) + '"\n\x1b%-12345X@PJL\n@PJL SET RAS1200MODE = ' + (fine ? 'TRUE' : 'FALSE') + '\n@PJL SET RESOLUTION = 600\n@PJL SET ECONOMODE = OFF\n@PJL SET SOURCETRAY = AUTO\n@PJL SET MEDIATYPE = PLAIN\n@PJL SET PAPER = ' + paper + '\n@PJL SET PAGEPROTECT = AUTO\n@PJL SET ORIENTATION = PORTRAIT\n@PJL ENTER LANGUAGE = PCL\n\x1bE\x1b&l1X' + (duplex ? '\x1b&l2S' : ''));
 }
 export function finish(name) { return ascii('\x1b%-12345X@PJL\n@PJL EOJ NAME="' + clean(name) + '"\n\x1b%-12345X\n'); }
 
@@ -36,11 +36,16 @@ export function page(bits, lines, bytes) {
   flush(); put(ascii('1030M\f')); return out.slice(0, n);
 }
 
-const SCREEN = (() => { const v = [], s = new Uint8Array(64); for (let i = 0; i < 64; i++) { const x = (i & 7) + .5, y = (i >> 3) + .5; v.push(Math.cos(2 * Math.PI * (x + y) / 8) + Math.cos(2 * Math.PI * (x - y) / 8) + i * 1e-6); } v.map((_, i) => i).sort((a, b) => v[b] - v[a]).forEach((i, k) => { s[i] = (k + .5) * 4; }); return s; })();
-const PHOTO = new Uint8Array(256), TEXT = new Uint8Array(256);
-for (let i = 0; i < 256; i++) { const ink = 1 - i / 255; PHOTO[i] = Math.round(255 * ink ** 1.35); TEXT[i] = Math.round(255 * Math.max(0, Math.min(1, (ink - .04) / .84))); }
-/** RGBA pixels (w = bytes*8) to bits, written at row y0. */
-export function toBits(px, w, rows, y0, text, bits, bytes) {
-  const tone = text ? TEXT : PHOTO; let p = 0;
-  for (let r = 0; r < rows; r++) { const base = (y0 + r & 7) << 3, at = (y0 + r) * bytes; for (let x = 0; x < w; x++, p += 4) { const R = px[p], G = px[p + 1], B = px[p + 2]; if ((R & G & B) == 255) continue; if (tone[R * 77 + G * 151 + B * 28 >> 8] > SCREEN[base | x & 7]) bits[at + (x >> 3)] |= 128 >> (x & 7); } }
+/* two round dots at 45 degrees per tile, both growing the same way round so neighbours never join early: 106 lines per inch; rounder at 1200 dpi, where photos repeat every line once so that a page fits the printer's 8 MB */
+const screen = n => { const v = [], s = new Uint8Array(n * n); for (let i = 0; i < n * n; i++) { const x = i % n + .5, y = Math.floor(i / n) + .5; const f = Math.round((Math.cos(2 * Math.PI * (x + y) / n) + Math.cos(2 * Math.PI * (x - y) / n)) * 1e6) / 1e6, h = n / 2; let best = 1e9, t = 0; for (let k = 0; k < 2; k++) { const dx = ((x - (f > 0 ? k * h : h - k * h) + h) % n + n) % n - h, dy = ((y - k * h + h) % n + n) % n - h, d = dx * dx + dy * dy; if (d < best) { best = d; t = ((dy + h) * n + dx + h) * 1e-7 + k * 1e-9; } } v.push(f + t); } v.map((_, i) => i).sort((a, b) => v[b] - v[a]).forEach((i, k) => { s[i] = (k + .5) * 256 / (n * n); }); return s; };
+/* toner spreads, so greys are laid down lighter; nearly black stays solid */
+const tone = k => Uint8Array.from({ length: 256 }, (_, i) => { const ink = 1 - i / 255; return ink > .95 ? 255 : Math.round(255 * ink ** k); });
+const SCREEN = screen(8), FINE = screen(16), PHOTO = tone(1.35), PHOTO_FINE = tone(1.35), TEXT = Uint8Array.from({ length: 256 }, (_, i) => Math.round(255 * Math.max(0, Math.min(1, (1 - i / 255 - .04) / .84))));
+export function toBits(px, w, rows, y0, text, bits, bytes, fine) {
+  const t = text ? TEXT : fine ? PHOTO_FINE : PHOTO, S = fine ? FINE : SCREEN, n = fine ? 16 : 8; let p = 0;
+  for (let r = 0; r < rows; r++) { const base = (y0 + r) % n * n, at = (y0 + r) * bytes; if (fine && !text && (y0 + r) % 2) { bits.copyWithin(at, at - bytes, at); p += w * 4; continue; } let c = 0; for (let x = 0; x < w; x++, p += 4) { const k = S[base + c]; if (++c == n) c = 0; const R = px[p], G = px[p + 1], B = px[p + 2]; if ((R & G & B) == 255) continue; if (t[R * 77 + G * 151 + B * 28 >> 8] > k) bits[at + (x >> 3)] |= 128 >> (x & 7); } }
+}
+/** True when a fair part of a small picture of the page has the smooth greys of a photo. */
+export function photo(px, w, h) {
+  const B = 12; let pics = 0, all = 0; for (let by = 0; by + B <= h; by += B) for (let bx = 0; bx + B <= w; bx += B) { let mid = 0, bins = 0; for (let y = 0; y < B; y++) for (let x = 0; x < B; x++) { const p = ((by + y) * w + bx + x) * 4, g = px[p] * 77 + px[p + 1] * 151 + px[p + 2] * 28 >> 8; if (g > 25 && g < 230) { mid++; bins |= 1 << (g >> 3); } } all++; if (mid > B * B * .6) { let n = 0; for (let b = bins; b; b &= b - 1) n++; if (n >= 3) pics++; } } return all > 0 && pics > all * .05;
 }

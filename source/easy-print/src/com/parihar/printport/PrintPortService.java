@@ -58,13 +58,14 @@ public class PrintPortService extends PrintService {
         o.duplex = at.getDuplexMode() == PrintAttributes.DUPLEX_MODE_LONG_EDGE || at.getDuplexMode() == PrintAttributes.DUPLEX_MODE_SHORT_EDGE;
         o.longEdge = at.getDuplexMode() != PrintAttributes.DUPLEX_MODE_SHORT_EDGE;
         o.margin = "page";                              // Android has already laid the pages out for this paper
-        o.text = ji.getAttributes() == null || job.getDocument().getInfo().getContentType() != PrintDocumentInfo.CONTENT_TYPE_PHOTO;
+        try { org.json.JSONObject q = new org.json.JSONObject(Printer.prefs(this).getString("options", "{}")); o.quality = q.optString("q", "auto"); o.fine = q.optInt("dpi", 600) == 1200; } catch (org.json.JSONException ignored) { }
+        if ("auto".equals(o.quality) && job.getDocument().getInfo().getContentType() == PrintDocumentInfo.CONTENT_TYPE_PHOTO) o.quality = "photo";
         o.economy = Printer.prefs(this).getBoolean("economy", false);
         final ParcelFileDescriptor data = job.getDocument().getData();
         if (data == null) { job.fail("Nothing to print"); return; }
         job.start();
         new Thread("print") { @Override public void run() {
-            String error = null; Doc d = null;
+            String error = null; Doc d = null; Printer.ACTIVE.incrementAndGet();
             try {
                 File f = new File(Doc.freshDir(PrintPortService.this, "system"), "job.pdf");
                 Doc.copy(new ParcelFileDescriptor.AutoCloseInputStream(data), f);
@@ -74,11 +75,12 @@ public class PrintPortService extends PrintService {
                     public void step(String s, int done, int total) { }
                     public boolean cancelled() { return stopped.contains(id); }
                 });
+                if (!stopped.contains(id)) { Recents.add(PrintPortService.this, d, o); MainActivity.printed(); }
             } catch (Throwable e) { error = e instanceof IOException && e.getMessage() != null ? e.getMessage() : "Couldn't print"; }
-            finally { if (d != null) d.discard(); }
+            finally { if (d != null) d.discard(); Printer.ACTIVE.decrementAndGet(); }
             final String err = error;
             ui.post(new Runnable() { public void run() {
-                if (stopped.remove(id)) job.cancel(); else if (err != null) job.fail(err.equals("wifi") ? "Printer not found" : err); else job.complete();
+                if (stopped.remove(id)) job.cancel(); else if (err != null) job.fail(err.equals("nowifi") ? "Wi-Fi is off" : err.equals("wifi") ? "Printer not found" : err); else job.complete();
             } });
         } }.start();
     }

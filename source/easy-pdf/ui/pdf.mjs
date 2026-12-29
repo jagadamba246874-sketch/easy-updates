@@ -31,6 +31,7 @@ export const fixed = (e, o) => e.doc.exact ? { ...o, mar: 'page', ori: 'auto' } 
 export function place(w, h, o, box) {
   const [a, b] = PAPER[o.paper], turn = o.ori == 'auto' ? w > h : o.ori == 'wide', W = turn ? b : a, H = turn ? a : b;
   if (o.mar == 'page') return { W, H, turn, s: 1, x: (W - w) / 2, y: (H - h) / 2 };
+  if (o.mar == 'custom') { const m = (o.mm || [10, 10, 10, 10]).map(v => v * 72 / 25.4), s = Math.max(.02, Math.min((W - m[1] - m[3]) / w, (H - m[0] - m[2]) / h)); return { W, H, turn, s, x: m[3] + (W - m[1] - m[3] - w * s) / 2, y: m[0] + (H - m[0] - m[2] - h * s) / 2 }; }
   const k = o.mar == 'narrow' && box && box[2] - box[0] > 9 && box[3] - box[1] > 9 ? box : [0, 0, w, h], whole = k[0] == 0 && k[1] == 0 && k[2] == w && k[3] == h, m = o.mar == 'narrow' ? 36 : 0, mx = Math.max(m, turn ? 17 : 12), my = Math.max(m, turn ? 12 : 17), bw = k[2] - k[0], bh = k[3] - k[1];
   let s = Math.min((W - 2 * mx) / bw, (H - 2 * my) / bh); if (!whole) s = Math.min(s, 2);
   return { W, H, turn, s, x: (W - bw * s) / 2 - k[0] * s, y: (whole ? (H - bh * s) / 2 : my) - k[1] * s };

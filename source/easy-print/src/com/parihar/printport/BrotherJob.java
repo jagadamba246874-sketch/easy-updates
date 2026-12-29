@@ -21,9 +21,10 @@ final class BrotherJob {
         return o.toByteArray();
     }
 
-    static byte[] header(String paper, boolean duplex, boolean economy) {
+    static byte[] header(String paper, boolean duplex, boolean economy) { return header(paper, duplex, economy, false); }
+    static byte[] header(String paper, boolean duplex, boolean economy, boolean fine) {
         ByteArrayOutputStream o = new ByteArrayOutputStream();
-        put(o, "\033%-12345X@PJL\n@PJL SET RAS1200MODE = FALSE\n@PJL SET RESOLUTION = 600\n"
+        put(o, "\033%-12345X@PJL\n@PJL SET RAS1200MODE = " + (fine ? "TRUE" : "FALSE") + "\n@PJL SET RESOLUTION = 600\n"
             + "@PJL SET ECONOMODE = " + (economy ? "ON" : "OFF") + "\n"
             + "@PJL SET SOURCETRAY = AUTO\n@PJL SET MEDIATYPE = PLAIN\n"
             + "@PJL SET PAPER = " + paper + "\n@PJL SET PAGEPROTECT = AUTO\n"

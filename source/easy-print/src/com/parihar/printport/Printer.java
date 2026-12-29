@@ -1,0 +1,180 @@
+package com.parihar.printport;
+
+import android.content.*;
+import android.graphics.*;
+import android.net.*;
+import java.io.*;
+import java.net.*;
+import java.util.*;
+
+/** Finds the router's print server and sends it pages. */
+final class Printer {
+    static final class Options {
+        String paper = "A4", margin = "fit", orient = "auto"; int[] mm = {10, 10, 10, 10}; boolean text = true, economy, duplex, longEdge = true;
+        int copies = 1; int[] pages; String name = "PrintPort";
+    }
+    interface Source { void draw(int page, Bitmap to, Matrix m) throws IOException; float width(int p); float height(int p); boolean photo(int p); float[][] boxes(int[] pages) throws IOException; }
+    interface Listener { void step(String state, int done, int total); boolean cancelled(); }
+
+    static SharedPreferences prefs(Context c) { return c.getSharedPreferences("printer", 0); }
+    static String host(Context c) { return prefs(c).getString("host", "192.168.0.1"); }
+    static int port(Context c) { return prefs(c).getInt("port", 9100); }
+
+    private static Network wifi(Context c) {
+        ConnectivityManager cm = (ConnectivityManager) c.getSystemService(Context.CONNECTIVITY_SERVICE);
+        for (Network n : cm.getAllNetworks()) {
+            NetworkCapabilities k = cm.getNetworkCapabilities(n);
+            if (k != null && k.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) && !k.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return n;
+        }
+        return null;
+    }
+
+    /** Uses the Wi-Fi itself, so mobile data or a VPN can't take the job elsewhere. */
+    private static Socket connect(Context c, int timeout) throws IOException {
+        Network n = wifi(c);
+        if (n == null) throw new Doc.Problem("wifi");
+        Socket s = n.getSocketFactory().createSocket();
+        try { s.connect(new InetSocketAddress(host(c), port(c)), timeout); }
+        catch (IOException e) {
+            try { s.close(); } catch (IOException ignored) { }
+            throw new Doc.Problem("wifi");
+        }
+        return s;
+    }
+
+    static String probe(Context c) {
+        if (wifi(c) == null) return "nowifi";
+        try { Socket s = connect(c, 3000); try { ask(c, s); } finally { s.close(); } return "ready"; } catch (IOException e) { return "missing"; }
+    }
+
+    private static android.content.SharedPreferences names(Context c) { return c.getSharedPreferences("names", 0); }
+    /** What the printer calls itself. */
+    static String name(Context c) { return names(c).getString(host(c) + ":" + port(c), "Printer"); }
+
+    /** Asks the printer for its own name once per address. Some print servers never answer, which is fine. */
+    private static void ask(Context c, Socket s) {
+        String key = host(c) + ":" + port(c); if (names(c).contains(key)) return;
+        try {
+            s.getOutputStream().write("\u001b%-12345X@PJL\r\n@PJL INFO ID\r\n\u001b%-12345X".getBytes("US-ASCII")); s.getOutputStream().flush(); s.setSoTimeout(1200);
+            StringBuilder b = new StringBuilder(); byte[] buf = new byte[256];
+            for (int n; b.length() < 400 && (n = s.getInputStream().read(buf)) > 0; ) { b.append(new String(buf, 0, n, "ISO-8859-1")); String id = id(b.toString()); if (id != null) { names(c).edit().putString(key, id).apply(); return; } }
+        } catch (IOException ignored) { }
+    }
+    static String id(String s) { java.util.regex.Matcher m = java.util.regex.Pattern.compile("INFO ID\\s+\"?([^\"\r\n\f]{2,60})\"?\\s*[\r\n\f]").matcher(s); return m.find() ? m.group(1).trim() : null; }
+
+    private static final Object ONE_AT_A_TIME = new Object();
+
+    static void print(Context c, Source src, Options o, Listener l) throws IOException {
+        l.step("connecting", 0, 0);
+        synchronized (ONE_AT_A_TIME) { send(c, src, o, l); }
+    }
+
+    private static void send(Context c, Source src, Options o, Listener l) throws IOException {
+        Layout lay = Layout.of(o.paper);
+        float[][] boxes = "fit".equals(o.margin) || "page".equals(o.margin) ? null : src.boxes(o.pages);
+        int n = o.pages.length, total = n * o.copies;
+        File dir = Doc.freshDir(c, "spool");
+        Socket s = connect(c, 6000);
+        try {
+            s.setTcpNoDelay(true);
+            OutputStream out = new BufferedOutputStream(s.getOutputStream(), 65536);
+            out.write(BrotherJob.begin(o.name));
+            out.write(BrotherJob.header(o.paper, o.duplex, o.economy));
+            int done = 0;
+            boolean stop = false;
+            for (int copy = 0; copy < o.copies && !stop; copy++) {
+                for (int i = 0; i < n; i++) {
+                    if (l.cancelled()) { stop = true; break; }
+                    l.step("printing", done, total);
+                    File f = new File(dir, i + ".page");
+                    if (copy == 0) {
+                        // the page is finished on the phone first, so a slow page never leaves the printer half fed
+                        OutputStream fo = new BufferedOutputStream(new FileOutputStream(f), 65536);
+                        try { render(src, o.pages[i], boxes == null ? null : boxes[o.pages[i]], lay, o, o.duplex && o.longEdge && i % 2 == 1, fo); } finally { fo.close(); }
+                    }
+                    sendFile(f, out); out.flush();
+                    done++;
+                }
+                // an odd last page would otherwise share its sheet with the next copy
+                if (!stop && o.duplex && n % 2 == 1 && copy < o.copies - 1) blank(lay, out);
+            }
+            out.write(BrotherJob.end(o.name)); out.flush();
+            l.step("finishing", done, total);
+            s.shutdownOutput();
+            s.setSoTimeout(4000);
+            try { InputStream in = s.getInputStream(); byte[] b = new byte[256]; while (in.read(b) >= 0) { } } catch (IOException ignored) { }
+        } catch (Doc.Problem e) { throw e;
+        } catch (IOException e) { throw new IOException("Connection lost", e);
+        } finally {
+            try { s.close(); } catch (IOException ignored) { }
+            File[] fs = dir.listFiles(); if (fs != null) for (File f : fs) f.delete();
+        }
+    }
+
+    private static void sendFile(File f, OutputStream out) throws IOException {
+        InputStream in = new FileInputStream(f);
+        try { byte[] b = new byte[65536]; int k; while ((k = in.read(b)) > 0) out.write(b, 0, k); } finally { in.close(); }
+    }
+
+    private static void blank(Layout lay, OutputStream out) throws IOException {
+        BrotherJob.page(out, lay.lines, lay.lineBytes, new BrotherJob.Rows() { public void next(byte[] line) { Arrays.fill(line, (byte) 0); } });
+    }
+
+    private static void render(final Source src, final int page, float[] box, final Layout lay, final Options o, boolean back, OutputStream out) throws IOException {
+        final int W = lay.lineBytes * 8, BAND = 512;
+        final double[] m = lay.place(src.width(page), src.height(page), box, Layout.margins(src.photo(page) && "page".equals(o.margin) ? "fit" : o.margin, o.mm), "auto".equals(o.orient) ? src.width(page) > src.height(page) : "wide".equals(o.orient), back);
+        final Bitmap b = Bitmap.createBitmap(W, BAND, Bitmap.Config.ARGB_8888);
+        final int[] px = new int[W * 32];
+        final boolean text = o.text;
+        try {
+            BrotherJob.page(out, lay.lines, lay.lineBytes, new BrotherJob.Rows() {
+                int y = 0;
+                public void next(byte[] line) throws IOException {
+                    int in = y % BAND;
+                    if (in == 0) {
+                        b.eraseColor(Color.WHITE);
+                        Matrix k = new Matrix();
+                        k.setValues(new float[]{(float) m[0], (float) m[1], (float) m[2], (float) m[3], (float) m[4], (float) (m[5] - y), 0, 0, 1});
+                        src.draw(page, b, k);
+                    }
+                    if (in % 32 == 0) b.getPixels(px, 0, W, 0, in, W, 32);
+                    Layout.toBits(px, (in % 32) * W, W, y, text, line);
+                    y++;
+                }
+            });
+        } finally { b.recycle(); }
+    }
+
+    static Source of(final Doc d) {
+        return new Source() {
+            public void draw(int p, Bitmap to, Matrix m) throws IOException { d.draw(p, to, m, true); }
+            public float width(int p) { return d.width(p); }
+            public float height(int p) { return d.height(p); }
+            public boolean photo(int p) { return d.isPhoto(p); }
+            public float[][] boxes(int[] pages) throws IOException { return d.sharedBoxes(pages); }
+        };
+    }
+
+    /** A two-page check: borders, text sizes, greys. */
+    static Source testPage() {
+        return new Source() {
+            public float width(int p) { return 595; }
+            public float height(int p) { return 842; }
+            public boolean photo(int p) { return false; }
+            public float[][] boxes(int[] pages) { return null; }
+            public void draw(int p, Bitmap to, Matrix m) {
+                Canvas c = new Canvas(to); c.concat(m);
+                Paint q = new Paint(Paint.ANTI_ALIAS_FLAG); q.setColor(Color.BLACK);
+                q.setStyle(Paint.Style.STROKE); q.setStrokeWidth(1); c.drawRoundRect(new RectF(24, 24, 571, 818), 16, 16, q);
+                q.setStyle(Paint.Style.FILL); q.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)); q.setTextSize(34);
+                c.drawText(p == 0 ? "It works." : "This is the back.", 56, 110, q);
+                q.setTypeface(Typeface.SANS_SERIF); q.setTextSize(13);
+                c.drawText(p == 0 ? "Printed from your phone, straight through the router." : "Both sides are working.", 56, 138, q);
+                float y = 200;
+                for (int s : new int[]{6, 8, 10, 12, 16, 22}) { q.setTextSize(s); y += s + 14; c.drawText(s + " pt   Quotation  1234567890  \u20B9 4,850.00", 56, y, q); }
+                for (int i = 0; i < 10; i++) { int g = 255 - i * 28; q.setColor(Color.rgb(g, g, g)); c.drawRect(56 + i * 48, 420, 56 + i * 48 + 48, 480, q); }
+                q.setColor(Color.BLACK); q.setTextSize(10); c.drawText("The line around this page should be even and unbroken on all four sides.", 56, 780, q);
+            }
+        };
+    }
+}

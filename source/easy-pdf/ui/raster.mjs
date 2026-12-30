@@ -1,6 +1,6 @@
 /* A finished sheet to the printer's own language. */
 import * as Bro from './brother.mjs';
-/* a 1200 dpi page bigger than this is printed at 600 instead */
+/* with a 1200 dpi page bigger than this the job is printed at 600 instead */
 export const HEAVY = 2000000;
 export async function isText(pdf, n, paper, q) {
   if (q != 'auto') return q == 'text'; const p = await pdf.getPage(n), v = p.getViewport({ scale: 700 / Math.max(paper[0], paper[1]) }), c = document.createElement('canvas'); c.width = Math.ceil(v.width); c.height = Math.ceil(v.height); const g = c.getContext('2d', { willReadFrequently: true }); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);

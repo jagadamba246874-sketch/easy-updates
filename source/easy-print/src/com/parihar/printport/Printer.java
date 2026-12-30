@@ -74,6 +74,11 @@ final class Printer {
         float[][] boxes = "fit".equals(o.margin) || "page".equals(o.margin) ? null : src.boxes(o.pages);
         int n = o.pages.length, total = n * o.copies;
         File dir = Doc.freshDir(c, "spool");
+        // The printer keeps the resolution of the first page for the whole job, so 1200 dpi is used only when every page can have it
+        boolean fine = o.fine;
+        for (int i = 0; i < n && fine; i++) fine = isText(src, o.pages[i], o);
+        for (int i = 0; i < n && fine; i++) { if (l.cancelled()) return; fine = make(src, o, boxes, i, true, dir) <= HEAVY; }
+        final boolean ready = fine;
         Socket s = connect(c, 6000);
         try {
             s.setTcpNoDelay(true);
@@ -81,22 +86,17 @@ final class Printer {
             out.write(BrotherJob.begin(o.name));
             int done = 0;
             boolean stop = false;
-            // each sheet is finished on the phone first, so a slow page never leaves the printer half fed; the resolution can change between sheets
-            int per = o.duplex ? 2 : 1; boolean[] fine = new boolean[(n + per - 1) / per]; Boolean set = null;
+            out.write(BrotherJob.header(o.paper, o.duplex, o.economy, fine));
+            // each sheet is finished on the phone first, so a slow page never leaves the printer half fed
+            int per = o.duplex ? 2 : 1;
             for (int copy = 0; copy < o.copies && !stop; copy++) {
-                for (int sheet = 0; sheet < fine.length && !stop; sheet++) {
-                    int from = sheet * per, to = Math.min(n, from + per);
-                    if (copy == 0) {
-                        l.step("printing", done, total);
-                        fine[sheet] = o.fine; for (int i = from; i < to && fine[sheet]; i++) fine[sheet] = isText(src, o.pages[i], o);
-                        if (fine[sheet]) for (int i = from; i < to && fine[sheet]; i++) if (make(src, o, boxes, i, true, dir) > HEAVY) fine[sheet] = false;
-                        if (!fine[sheet]) for (int i = from; i < to; i++) make(src, o, boxes, i, false, dir);
-                    }
+                for (int from = 0; from < n && !stop; from += per) {
+                    int to = Math.min(n, from + per);
+                    if (copy == 0 && !ready) { l.step("printing", done, total); for (int i = from; i < to; i++) make(src, o, boxes, i, false, dir); }
                     if (l.cancelled()) { stop = true; break; }
-                    if (set == null || set != fine[sheet]) { out.write(BrotherJob.header(o.paper, o.duplex, o.economy, fine[sheet])); set = fine[sheet]; }
                     for (int i = from; i < to; i++) { l.step("printing", done, total); sendFile(new File(dir, i + ".page"), out); out.flush(); done++; }
                     // an odd last page would otherwise share its sheet with the next copy
-                    if (o.duplex && to - from == 1 && copy < o.copies - 1) blank(Layout.of(o.paper, fine[sheet]), out);
+                    if (o.duplex && to - from == 1 && copy < o.copies - 1) blank(Layout.of(o.paper, fine), out);
                 }
             }
             out.write(BrotherJob.end(o.name)); out.flush();
@@ -151,7 +151,7 @@ final class Printer {
         } finally { b.recycle(); }
     }
 
-    /** A 1200 dpi page bigger than this is printed at 600 instead. */
+    /** With a 1200 dpi page bigger than this the job is printed at 600 instead. */
     private static final long HEAVY = 2000000;
     private static boolean isText(Source src, int page, Options o) throws IOException { return "auto".equals(o.quality) ? !(src.photo(page) || looksLikePhoto(src, page)) : "text".equals(o.quality); }
     private static boolean looksLikePhoto(Source src, int page) throws IOException {

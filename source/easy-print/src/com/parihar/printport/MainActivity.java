@@ -155,7 +155,7 @@ public class MainActivity extends Activity {
 
     // ---- printing
 
-    private void job(final Doc d, final Printer.Options o, final boolean keep) {
+    private void job(final Doc d, final Printer.Options o) {
         final Printer.Source src = Printer.of(d);
         synchronized (MainActivity.class) { if (busy) return; busy = true; cancel = false; }
         ui.post(new Runnable() { public void run() { getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); } });
@@ -169,10 +169,10 @@ public class MainActivity extends Activity {
                     public void step(String s, int done, int total) { report(s, done, total, null); }
                     public boolean cancelled() { return cancel; }
                 });
-                if (!cancel && keep) Recents.add(app, d, o);
+                if (!cancel) Recents.add(app, d, o);
             } catch (OutOfMemoryError e) { error = "Not enough memory"; }
             catch (Throwable e) { error = e instanceof IOException && e.getMessage() != null ? e.getMessage() : "Couldn't print"; }
-            finally { if (!keep) d.discard(); busy = false; if (lock.isHeld()) lock.release(); }
+            finally { busy = false; if (lock.isHeld()) lock.release(); }
             report(error != null ? "error" : cancel ? "stopped" : "done", 0, 0, error);
             ui.post(new Runnable() { public void run() { MainActivity a = live; if (a != null) a.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); } });
         } }.start();
@@ -288,14 +288,8 @@ public class MainActivity extends Activity {
                 // Book turns like a page, Upwards like a notepad. A wide page lies sideways on the sheet, so its long edge is its top.
                 boolean wide = "auto".equals(o.orient) ? d.width(o.pages[0]) > d.height(o.pages[0]) : "wide".equals(o.orient);
                 if (wide) o.longEdge = !o.longEdge;
-                job(d, o, true);
+                job(d, o);
             } catch (JSONException e) { call("problem", JSONObject.quote("Couldn't print")); }
-        }
-        @JavascriptInterface public void test() {
-            try {
-                Doc d = new Doc("1200 dpi test"); d.dir = Doc.freshDir(MainActivity.this, "system"); File f = new File(d.dir, "test.pdf"); Doc.copy(getAssets().open("test.pdf"), f); d.add(f);
-                Printer.Options o = new Printer.Options(); o.name = d.name; o.margin = "page"; o.fine = true; o.pages = new int[]{0, 1}; job(d, o, false);
-            } catch (IOException e) { call("problem", JSONObject.quote("Couldn't print")); }
         }
         @JavascriptInterface public String recents() { return new JSONArray(Recents.all(getFilesDir())).toString(); }
         @JavascriptInterface public String used() { long n = Recents.used(getFilesDir(), getCacheDir()); return n < 1048576 ? Math.max(1, n / 1024) + " KB" : n / 1048576 + " MB"; }

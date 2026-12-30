@@ -154,7 +154,6 @@ ol{padding:0;list-style:none;counter-reset:a;margin-top:16px}ol li{counter-incre
   <section class="group pr"><button class="row" id="prn"><div class="t"><b id="pname">Printer</b><small id="pst">&nbsp;</small></div><i></i></button><button class="join" id="join" aria-label="Connect" hidden></button></section>
   <section class="group"><div class="col"><span>Quality</span><div class="seg" data-k="q"><button data-v="auto">Auto</button><button data-v="text">Text</button><button data-v="photo">Photo</button></div></div>
    <div class="col"><span>Resolution</span><div class="seg" data-k="res"><button data-v="600">600 dpi</button><button data-v="1200">1200 dpi</button></div></div>
-   <button class="row" id="t12"><div class="t">Test 1200 dpi</div><svg class="l chev"><use href="#i-next"/></svg></button>
    <div class="col"><span>Paper</span><div class="seg" data-k="paper"><button data-v="A4">A4</button><button data-v="A5">A5</button><button data-v="LEGAL">Legal</button></div></div>
    <div class="col"><span>Orientation</span><div class="seg" data-k="orient"><button data-v="auto">Auto</button><button data-v="tall" aria-label="Portrait"><i class="or"></i></button><button data-v="wide" aria-label="Landscape"><i class="or w"></i></button></div></div>
    <div class="col"><span>2-SIDES</span><div class="seg" data-k="longEdge"><button data-v="1">Book</button><button data-v="0">Upwards</button></div></div>
@@ -274,7 +273,6 @@ function send(){var o=JSON.parse(JSON.stringify(opt));o.pages=chosen();o.dpi=+op
 $('back').onclick=function(){App.back()};
 $('pdf').onclick=function(){if(N)N.pick(false)};$('pic').onclick=function(){if(N)N.pick(true)};
 $('join').onclick=function(){if(net=='nowifi'){if(N)N.openWifi()}else{tap();probe()}};
-$('t12').onclick=function(){sd.shut();App.job({state:'connecting',done:0,total:2});if(N)N.test()};
 $('about').onclick=function(){sd.shut();openSheet('about','<h2>Easy Print '+$('ver').textContent+'</h2><p>Printer driver from brlaser, © 2013 Peter De Wachter, GNU GPL 2 or later</p>')};
 $('addr').onclick=function(){sd.shut();openSheet('set','<h2>Printer address</h2><div class="group" style="margin-top:16px"><div class="row"><div class="t">Address</div><input class="field" id="host" inputmode="decimal" aria-label="Address" value="'+esc(cfg.host)+'"></div><div class="row"><div class="t">Port</div><input class="field" id="port" inputmode="numeric" aria-label="Port" value="'+cfg.port+'"></div></div><button class="cta" data-a="save">Save</button>')};
 $('body').onkeydown=function(e){if(e.key=='Enter'&&e.target.id=='pw')document.querySelector('[data-a=unlock]').click()};

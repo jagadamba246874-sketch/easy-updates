@@ -41,7 +41,7 @@ function create() {
   win.loadURL('app://ui/index.html'); win.once('ready-to-show', () => win.show());
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' })); win.webContents.on('will-navigate', e => e.preventDefault());
   win.webContents.session.setPermissionRequestHandler((w, p, cb) => cb(false));
-  let asked = 0; win.on('close', e => { if (sure || !unsaved || !ready || Date.now() - asked < 1500 && win.webContents.isCrashed()) return; e.preventDefault(); asked = Date.now(); win.show(); win.webContents.send('closing'); }); win.on('blur', () => { }); win.on('closed', () => { ready = false; win = null; sure = false; unsaved = 0; });
+  let asked = 0; win.on('close', e => { if (sure || !unsaved || !ready || Date.now() - asked < 1500 && win.webContents.isCrashed()) return; e.preventDefault(); asked = Date.now(); win.show(); win.webContents.send('closing'); }); win.on('blur', () => { }); win.on('closed', () => { for (const [, t] of tvs) try { t.v.webContents.close(); } catch { } tvs.clear(); ready = false; win = null; sure = false; unsaved = 0; });
 }
 app.whenReady().then(() => {
   nativeTheme.themeSource = 'light'; Object.assign(set, readJson('settings.json', {}));
@@ -59,11 +59,22 @@ const on = (n, f) => ipcMain.handle(n, (e, ...a) => { if (!win || e.senderFrame 
 on('start', async () => { ready = true; Up.started(); if (!look.t) { setTimeout(() => look().catch(() => { }), 4000); look.t = setInterval(() => look().catch(() => { }), 36e5 * 4); } const q = queue.splice(0); if (q.length) setTimeout(() => push(q), 0); return { mac: MAC, version: VER, fresh, host: set.host, port: set.port, opt: set.opt, bar: set.bar, recent: recents(), saved: vault.size, code: vault.hasCode }; });
 on('pick', async o => { const r = await dialog.showOpenDialog(win, { properties: ['openFile', 'multiSelections'], filters: o == 'photo' ? [{ name: 'Photos', extensions: ['jpg', 'jpeg', 'png', 'webp', 'bmp'] }] : [{ name: 'All files', extensions: ['pdf', 'jpg', 'jpeg', 'png', 'webp', 'bmp', 'heic', 'heif', 'xlsx', 'xlsm', 'xls', 'csv', 'ods', 'docx', 'doc', 'odt', 'rtf', 'pptx', 'ppt', 'odp', 'txt'] }] }); return r.canceled ? [] : load(r.filePaths); });
 const look = async () => { fresh = await Up.check(VER) || ''; if (fresh && win) win.webContents.send('fresh', fresh); return fresh; };
-/* the app was first called Easy PDF: an updated old copy renames its Windows shortcuts and can offer the newly named setup */
-const OLD = app.isPackaged ? /Easy PDF(\.exe)?$/.test(process.execPath) : !!process.env.EASY_OLD, FILES = process.env.EASY_FILES && !app.isPackaged ? process.env.EASY_FILES : 'https://github.com/jagadamba246874-sketch/easy-updates/releases/latest/download/', SETUP = FILES + (MAC ? 'Easy-Print-Mac.zip' : 'Easy-Print-Setup.exe');
+/* the app was first called Easy PDF: an updated old copy renames its Windows shortcuts */
+const OLD = app.isPackaged ? /Easy PDF(\.exe)?$/.test(process.execPath) : !!process.env.EASY_OLD;
 const rename = dirs => { for (const d of dirs) try { const a = path.join(d, 'Easy PDF.lnk'), b = path.join(d, 'Easy Print.lnk'); if (fs.existsSync(a) && !fs.existsSync(b)) fs.renameSync(a, b); } catch { /* not ours to change */ } };
 if (OLD && (WIN || process.env.EASY_LINKS)) rename(WIN ? [app.getPath('desktop'), path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs')] : [process.env.EASY_LINKS]);
-on('setup', async get => { if (!OLD) return false; if (get) return void shell.openExternal(SETUP); try { return (await enet.fetch(SETUP, { method: 'HEAD', cache: 'no-store' })).ok; } catch { return false; } });
+/* PDFs opened with this app get a document icon of their own. A new file name for each drawing makes Windows forget the old one */
+async function docIcon() {
+  if (!app.isPackaged) return; const run = (f, a) => new Promise(ok => execFile(f, a, { windowsHide: true, timeout: 20000 }, () => ok())), icon = fs.readFileSync(path.join(__dirname, 'ui/pdf.ico')), id = require('crypto').createHash('sha1').update(icon).digest('hex').slice(0, 8);
+  if (MAC) { if (set.docIcon == id + VER) return; await run('/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister', ['-f', path.resolve(process.execPath, '../../..')]); }
+  else if (WIN) {
+    const f = path.join(app.getPath('userData'), 'pdf-' + id + '.ico'); if (set.docIcon == id + VER && fs.existsSync(f)) return; fs.writeFileSync(f, icon);
+    for (const k of ['EasyPDF.File', 'Applications\\' + path.basename(process.execPath)]) await run('reg', ['add', 'HKCU\\Software\\Classes\\' + k + '\\DefaultIcon', '/ve', '/t', 'REG_SZ', '/d', '"' + f + '",0', '/f']);
+    await run('ie4uinit.exe', ['-show']); await run('ie4uinit.exe', ['-ClearIconCache']);
+  } else return;
+  set.docIcon = id + VER; write('settings.json', JSON.stringify(set));
+}
+setTimeout(() => docIcon().catch(() => { }), 4000);
 on('update', look); on('restart', () => { app.relaunch(); app.quit(); });
 on('recent', id => { const p = set.recent.find(p => rid(p) === id); return p ? load([p]) : []; });
 on('thumb', (id, b) => { if (!/^[0-9a-f]{40}$/.test(id) || b.length > 4e5) return; fs.mkdirSync(path.dirname(pic(id)), { recursive: true }); fs.writeFileSync(pic(id), Buffer.from(b), { mode: 0o600 }); });
@@ -128,29 +139,31 @@ on('v', (what, a) => {
 // ---- the PDF tools: their own window area, their own storage, no internet
 const TOOLS = () => app.isPackaged ? path.join(process.resourcesPath, 'tools') : path.join(__dirname, 'tools');
 const MIME = { html: 'text/html; charset=utf-8', js: 'text/javascript', mjs: 'text/javascript', css: 'text/css', json: 'application/json', wasm: 'application/wasm', svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', woff2: 'font/woff2', woff: 'font/woff', ttf: 'font/ttf', otf: 'font/otf', ico: 'image/x-icon', pdf: 'application/pdf' };
-let tv = null, given = [], made = [], ts = null; const SKIN = () => fs.readFileSync(path.join(__dirname, 'ui/tools.css'), 'utf8'), HOOK = () => fs.readFileSync(path.join(__dirname, 'ui/tools-page.js'), 'utf8');
+/* one page per tool tab, by the tab's number; `at` is the one in front */
+const tvs = new Map; let at = 0, made = [], ts = null; const SKIN = () => fs.readFileSync(path.join(__dirname, 'ui/tools.css'), 'utf8'), HOOK = () => fs.readFileSync(path.join(__dirname, 'ui/tools-page.js'), 'utf8');
 function toolSession() {
   if (ts) return ts; ts = session.fromPartition('persist:tools'); const root = TOOLS(), H = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp', 'Cross-Origin-Resource-Policy': 'same-origin', 'Cache-Control': 'no-cache' };
   ts.protocol.handle('app', async r => {
     const u = new URL(r.url); if (u.host != 'tools') return new Response('', { status: 404 }); let p = decodeURIComponent(u.pathname);
-    if (p.startsWith('/__doc/')) { const d = given[+p.slice(7)]; return d ? new Response(d.data, { headers: { ...H, 'Content-Type': 'application/octet-stream' } }) : new Response('', { status: 404 }); }
+    if (p.startsWith('/__doc/')) { const [k, n] = p.slice(7).split('/'), d = tvs.has(+k) ? tvs.get(+k).given[+n] : null; return d ? new Response(d.data, { headers: { ...H, 'Content-Type': 'application/octet-stream' } }) : new Response('', { status: 404 }); }
     const f = path.normalize(path.join(root, p)); if (!f.startsWith(root + path.sep)) return new Response('', { status: 404 });
     try { const st = await fs.promises.stat(f); if (!st.isFile()) throw 0; const s = fs.createReadStream(f); return new Response(require('stream').Readable.toWeb(s), { headers: { ...H, 'Content-Length': String(st.size), 'Content-Type': MIME[f.split('.').pop()] || 'application/octet-stream' } }); } catch { return new Response('', { status: 404 }); }
   });
   ts.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] }, (d, cb) => cb({ cancel: true })); ts.setPermissionRequestHandler((w, p, cb) => cb(p == 'clipboard-sanitized-write'));
-  ts.on('will-download', (e, it) => { const dir = fs.mkdtempSync(path.join(app.getPath('temp'), 'easypdf-')), name = path.basename(it.getFilename()) || 'file', f = path.join(dir, name); it.setSavePath(f); it.once('done', (x, st) => { if (st != 'completed' || !win) return; made.push(f); win.webContents.send('made', { id: made.length - 1, name }); }); });
+  ts.on('will-download', (e, it, from) => { const k = ([...tvs].find(([, t]) => t.v.webContents == from) || [0])[0]; const dir = fs.mkdtempSync(path.join(app.getPath('temp'), 'easypdf-')), name = path.basename(it.getFilename()) || 'file', f = path.join(dir, name); it.setSavePath(f); it.once('done', (x, st) => { if (st != 'completed' || !win) return; made.push(f); win.webContents.send('made', { id: made.length - 1, name, tab: k }); }); });
   return ts;
 }
-function dropTool() { if (!tv) return; const v = tv; tv = null; given = []; if (win) win.contentView.removeChildView(v); v.webContents.close(); }
+function dropTool(k) { const t = tvs.get(k); if (!t) return; tvs.delete(k); if (win) win.contentView.removeChildView(t.v); t.v.webContents.close(); }
 const box = b => ({ x: b.x | 0, y: b.y | 0, width: Math.max(1, b.w | 0), height: Math.max(1, b.h | 0) });
-on('toolOpen', async (id, docs, b) => {
-  if (!/^[a-z0-9-]+$/.test(id) || !fs.existsSync(path.join(TOOLS(), id + '.html'))) throw new Error('tool'); dropTool(); given = docs.map(d => ({ name: String(d.name), data: Buffer.from(d.data) }));
-  const v = tv = new WebContentsView({ webPreferences: { session: toolSession(), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false } }); v.setBackgroundColor('#f4f5f7'); v.setVisible(false); win.contentView.addChildView(v); v.setBounds(box(b));
-  const w = v.webContents; w.setWindowOpenHandler(() => ({ action: 'deny' })); w.on('will-navigate', e => { const u = new URL(e.url); if (u.protocol != 'app:' || u.host != 'tools' || !u.pathname.endsWith('/' + id + '.html')) { e.preventDefault(); if (win) win.webContents.send('toolLeft'); } });
-  w.on('dom-ready', () => w.insertCSS(SKIN()).catch(() => { })); w.on('will-prevent-unload', e => e.preventDefault()); await w.loadURL('app://tools/' + id + '.html'); if (tv != v) return false;
-  await w.executeJavaScript(`(${HOOK()})(${JSON.stringify(given.map(d => d.name))})`); await w.executeJavaScript(fs.readFileSync(path.join(__dirname, 'ui/tip.js'), 'utf8')).catch(() => { }); if (tv == v) { v.setVisible(true); w.focus(); } return true;
+on('toolOpen', async (k, id, docs, b) => {
+  if (!/^[a-z0-9-]+$/.test(id) || !fs.existsSync(path.join(TOOLS(), id + '.html'))) throw new Error('tool'); dropTool(k); const given = docs.map(d => ({ name: String(d.name), data: Buffer.from(d.data) }));
+  const v = new WebContentsView({ webPreferences: { session: toolSession(), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false } }); v.setBackgroundColor('#f4f5f7'); v.setVisible(false); tvs.set(k, { v, given }); const here = () => tvs.has(k) && tvs.get(k).v == v; win.contentView.addChildView(v); v.setBounds(box(b));
+  const w = v.webContents; w.setWindowOpenHandler(() => ({ action: 'deny' })); w.on('will-navigate', e => { const u = new URL(e.url); if (u.protocol != 'app:' || u.host != 'tools' || !u.pathname.endsWith('/' + id + '.html')) { e.preventDefault(); if (win) win.webContents.send('toolLeft', k); } });
+  w.on('dom-ready', () => w.insertCSS(SKIN()).catch(() => { })); w.on('will-prevent-unload', e => e.preventDefault()); await w.loadURL('app://tools/' + id + '.html'); if (!here()) return false;
+  await w.executeJavaScript(`(${HOOK()})(${JSON.stringify(given.map(d => d.name))}, ${+k})`); await w.executeJavaScript(fs.readFileSync(path.join(__dirname, 'ui/tip.js'), 'utf8')).catch(() => { }); return here();
 });
-on('toolBox', b => tv && tv.setBounds(box(b))); on('toolShow', s => tv && tv.setVisible(!!s)); on('toolClose', dropTool);
+on('toolBox', (k, b) => { const t = tvs.get(k); if (t) t.v.setBounds(box(b)); });
+on('toolShow', (k, s) => { const t = tvs.get(k); if (!t) return; if (s) { at = k; for (const [i, o] of tvs) if (i != k) o.v.setVisible(false); } const was = t.v.getVisible(); t.v.setVisible(!!s); if (s && !was) t.v.webContents.focus(); }); on('toolClose', dropTool);
 /* the open tool's own controls, for Claude to read and use */
 const CTL = function (acts) {
   const seen = e => { const r = e.getBoundingClientRect(), s = getComputedStyle(e); return r.width > 1 && r.height > 1 && s.visibility != 'hidden' && s.display != 'none' && !e.closest('.easy-hide'); }, cut = s => String(s || '').replace(/\s+/g, ' ').trim().slice(0, 90);
@@ -159,8 +172,8 @@ const CTL = function (acts) {
   window.__easy = list; const text = cut((document.getElementById('tool-uploader') || document.body).innerText).slice(0, 90), out = [...document.querySelectorAll('textarea,pre')].filter(seen).map(e => e.value || e.textContent).join('\n').slice(0, 6000);
   return { controls: list.map((e, i) => ({ control: i + 1, kind: e.tagName == 'SELECT' ? 'choice' : e.tagName == 'INPUT' ? e.type : e.tagName == 'TEXTAREA' ? 'text' : 'button', name: label(e), ...(e.disabled ? { disabled: true } : {}), ...(e.tagName == 'SELECT' ? { value: e.value, options: [...e.options].slice(0, 30).map(o => cut(o.textContent)) } : /checkbox|radio/.test(e.type) ? { value: e.checked } : 'value' in e && e.tagName != 'BUTTON' && e.type != 'password' ? { value: cut(e.value) } : {}) })), screen: text, text: out };
 };
-on('toolCtl', async acts => { if (!tv) return null; return tv.webContents.executeJavaScript(`(${CTL})(${JSON.stringify(acts || null)})`); });
-on('toolPic', async () => { if (!tv) return null; const p = await tv.webContents.capturePage(); return p.resize({ width: Math.min(1100, p.getSize().width) }).toJPEG(80); });
+on('toolCtl', async acts => { const t = tvs.get(at); if (!t) return null; return t.v.webContents.executeJavaScript(`(${CTL})(${JSON.stringify(acts || null)})`); });
+on('toolPic', async () => { const t = tvs.get(at); if (!t) return null; const p = await t.v.webContents.capturePage(); return p.resize({ width: Math.min(1100, p.getSize().width) }).toJPEG(80); });
 on('ai', async (what, a) => {
   if (what == 'info') return { key: ai.has, model: ['sonnet', 'opus'].includes(set.model) ? set.model : 'haiku' }; if (what == 'key') return ai.set(a); if (what == 'model') { set.model = ['sonnet', 'opus'].includes(a) ? a : 'haiku'; write('settings.json', JSON.stringify(set)); return true; }
   if (what == 'stop') return ai.stop(); if (what == 'ask') return ai.ask(a, set.model, t => win && win.webContents.send('said', t));

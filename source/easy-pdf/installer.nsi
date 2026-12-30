@@ -15,10 +15,10 @@ SetCompressorDictSize 64
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
-VIProductVersion "2.0.0.0"
+VIProductVersion "2.0.1.0"
 VIAddVersionKey "ProductName" "Easy Print"
 VIAddVersionKey "FileDescription" "Easy Print Setup"
-VIAddVersionKey "FileVersion" "2.0.0"
+VIAddVersionKey "FileVersion" "2.0.1"
 VIAddVersionKey "LegalCopyright" "GNU AGPL 3"
 !define UN "Software\Microsoft\Windows\CurrentVersion\Uninstall\EasyPDF"
 Function .onInit
@@ -44,7 +44,8 @@ Section
   CreateShortcut "$SMPROGRAMS\Easy Print.lnk" "$INSTDIR\Easy Print.exe"
   CreateShortcut "$DESKTOP\Easy Print.lnk" "$INSTDIR\Easy Print.exe"
   WriteRegStr HKCU "Software\Classes\EasyPDF.File" "" "PDF"
-  WriteRegStr HKCU "Software\Classes\EasyPDF.File\DefaultIcon" "" "$INSTDIR\Easy Print.exe,0"
+  WriteRegStr HKCU "Software\Classes\EasyPDF.File\DefaultIcon" "" "$INSTDIR\resources\pdf.ico"
+  WriteRegStr HKCU "Software\Classes\Applications\Easy Print.exe\DefaultIcon" "" "$INSTDIR\resources\pdf.ico"
   WriteRegStr HKCU "Software\Classes\EasyPDF.File\shell\open\command" "" '"$INSTDIR\Easy Print.exe" "%1"'
   WriteRegNone HKCU "Software\Classes\.pdf\OpenWithProgids" "EasyPDF.File"
   WriteRegStr HKCU "Software\Classes\Applications\Easy Print.exe\shell\open\command" "" '"$INSTDIR\Easy Print.exe" "%1"'
@@ -53,7 +54,7 @@ Section
   WriteRegStr HKCU "Software\EasyPDF\Capabilities\FileAssociations" ".pdf" "EasyPDF.File"
   WriteRegStr HKCU "Software\RegisteredApplications" "Easy Print" "Software\EasyPDF\Capabilities"
   WriteRegStr HKCU "${UN}" "DisplayName" "Easy Print"
-  WriteRegStr HKCU "${UN}" "DisplayVersion" "2.0.0"
+  WriteRegStr HKCU "${UN}" "DisplayVersion" "2.0.1"
   WriteRegStr HKCU "${UN}" "DisplayIcon" "$INSTDIR\Easy Print.exe"
   WriteRegStr HKCU "${UN}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, i 0, i 0)'

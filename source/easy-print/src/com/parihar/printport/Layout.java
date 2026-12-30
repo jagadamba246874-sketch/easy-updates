@@ -38,6 +38,7 @@ final class Layout {
      */
     double[] place(double pw, double ph, float[] box, double[] g, boolean turn, boolean backLongEdge) {
         boolean whole = box == null;
+        if (g == null && (pw > (turn ? h : w) + 3 || ph > (turn ? w : h) + 3)) g = new double[]{0, 0, 0, 0, 0};     // bigger than the paper: made to fit, never cut
         if (whole) box = new float[]{0, 0, (float) pw, (float) ph};
         double W = turn ? h : w, H = turn ? w : h, minX = turn ? END : SIDE, minY = turn ? SIDE : END;
         double bw = box[2] - box[0], bh = box[3] - box[1], s = 1, x, y;
